@@ -4,6 +4,11 @@ enum class HidHostFallback { WATCH, COMPUTERS_ONLY }
 
 internal enum class HidHostClass { COMPUTER, PHONE, AUDIO_VIDEO, WEARABLE, HEALTH, OTHER }
 
+/** Whether an outgoing page is pending after consulting the stack. */
+internal enum class HidPageResult(val pending: Boolean?) {
+    STARTED(true), ALREADY_CONNECTING(true), NO_PAGE(false), UNKNOWN(null),
+}
+
 /**
  * Pair PC keeps the watch from paging the host it was using, so a new host can take the single HID link.
  * The request can span Stop → Start, which creates a new transport and retry budget. A host that connects
@@ -33,6 +38,7 @@ internal class HidReconnectPolicy(
         private set
     private var connectedHost: String? = null
     private var retryStep: Int? = null
+    private var retryPagePending = false
     val retryHost: String? get() = retryStep?.let { rememberedHost }
 
     fun eligible(address: String, major: HidHostClass, nowMs: Long): Boolean =
@@ -70,6 +76,7 @@ internal class HidReconnectPolicy(
 
     /** A failed page also reports DISCONNECTED. Only the loss of a live link starts a budget. */
     fun disconnected(address: String, nowMs: Long): Boolean {
+        if (address == rememberedHost) retryPagePending = false
         if (address != connectedHost) return false
         connectedHost = null
         if (address != rememberedHost || pairing.excludes(address, nowMs)) return false
@@ -82,6 +89,21 @@ internal class HidReconnectPolicy(
         val delay = RETRY_DELAYS_MS.getOrNull(step)
         retryStep = if (delay == null) null else step + 1
         return delay
+    }
+
+    /** Advance one scheduled tick. A cancelled page gets its next chance on a later tick. */
+    fun retryTick(page: () -> HidPageResult, cancelPage: () -> Unit): Long? {
+        if (retryStep == null) return null
+        val wasPending = retryPagePending
+        val result = page()
+        val pending = result.pending ?: wasPending
+        val nextDelay = nextRetryDelayMs()
+        retryPagePending = pending && nextDelay != null
+        if (pending && (nextDelay == null || (wasPending && result == HidPageResult.ALREADY_CONNECTING))) {
+            cancelPage()
+        }
+        // Cancellation can discover an already-connected host and adopt it synchronously.
+        return nextDelay.takeIf { retryStep != null }
     }
 
     /** Stop, role changes, and loss of the radio/profile invalidate the live link. */

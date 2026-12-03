@@ -9,8 +9,11 @@
 //
 // Alignment: every clip of a scene is cut so that its first frame is the choreography's t0
 // (timeline.json "t0_unix"), using the host time at which its recorder started (manifest.json) plus the
-// recorder's start-up delay (REC_DELAY_DEVICE, REC_DELAY_EMULATOR seconds; defaults below, measured on
-// Pro-5 emulators by the clapper click at t0). The clip ends one second after the scene's "end" mark.
+// recorder's start-up delay: REC_DELAY_<clip key> (for example REC_DELAY_tablet_b), else REC_DELAY_DEVICE /
+// REC_DELAY_EMULATOR by recorder, in seconds. The defaults are rough. Measured on the December 2026 captures
+// (pointer motion on the tablet against the strokes in timeline.json): the host-side recorder starts within
+// about 0.1 s; the in-guest recorder took about 0.2 s on the watch and about 0.75 s on the tablet.
+// The clip ends one second after the scene's "end" mark.
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -76,7 +79,8 @@ if (capture) {
     for (const [key, rec] of Object.entries(manifest.recordings ?? {})) {
       if (!key.endsWith(`_${scene}`) || !rec.exists) continue;
       const kind = key.split("_")[0];
-      const start = Math.max(0, tl.t0_unix - rec.start_unix - (delay[rec.method] ?? 0));
+      const lag = Number(process.env[`REC_DELAY_${key}`] ?? delay[rec.method] ?? 0);
+      const start = Math.max(0, tl.t0_unix - rec.start_unix - lag);
       const name = `${key}.mp4`;
       encode(join(capture, rec.file), join(out, name), start, end, SCALE[kind] ?? "1280:-2");
       files.push(name);

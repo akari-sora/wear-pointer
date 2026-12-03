@@ -35,7 +35,7 @@ Four compositions tell the Android story in about 30 s: the watch drives an Andr
 
    `capture/android_choreo.py` aims closed-loop on the pointer position that `dumpsys input` reports on the tablet. Both controllers' gains depend on speed (and so does Android's pointer acceleration), so it strokes at two fixed speeds and learns the pointer speed each gives. Three emulator quirks it works around:
    - The watch and the tablet, booted together, got the same Bluetooth address, so the phone reconnected to the watch. Scene B turns the watch's radio off first.
-   - A full-size host-side recording loaded the host enough that the phone's touch events arrived in bursts. Its touchpad gain then jumped 2–3×. Touch dots did the same. Scene B therefore records the tablet in-guest at 1280×800 and the phone host-side at 540×1200, 15 fps, with touch dots off (`SHOW_TOUCHES=1` turns them on).
+   - With the tablet recorded host-side (at 2560×1600 or at 1280×800), or with touch dots on, the same phone stroke moved the pointer 2–5× farther and unevenly. The touchpad gain depends on speed, so dropped frames on the phone may be the cause; that was not measured. With the tablet recorded in-guest at 1280×800, the phone host-side at 540×1200 and 15 fps, and touch dots off, strokes stayed even (`SHOW_TOUCHES=1` turns the dots on).
    - A `uiautomator dump` waits for the screen to settle, and Display & touch never settles. The switch is located with `dumpsys activity top` instead.
 
 2. Render:
@@ -46,4 +46,4 @@ Four compositions tell the Android story in about 30 s: the watch drives an Andr
 
    This runs `scripts/sync-android-assets.mjs` (cuts every clip so it starts at the choreography's t0 using the recorders' start times, compresses it into `public/android/`, writes `src/android/available.generated.ts`), renders the four MP4s into `docs/assets/android-demo-{16x9,9x16}-{en,zh}.mp4` (re-encoded two-pass if one is over 4 MiB), cuts `docs/assets/android-demo-preview.gif` from the 16:9 English video (under 4 MiB), and copies the screenshots to `docs/assets/android/`. `--test` renders 2 s of each composition into `out/` only. `--none` renders the placeholders.
 
-If clips look out of step, adjust `REC_DELAY_DEVICE` / `REC_DELAY_EMULATOR` (seconds a recorder needs to start) and render again. To check, compare a tap on the controller with the press it causes on the tablet.
+If clips look out of step, set the seconds a recorder needs to start and render again: `REC_DELAY_<clip key>` (for example `REC_DELAY_tablet_b`) for one clip, or `REC_DELAY_DEVICE` / `REC_DELAY_EMULATOR` for every clip from that recorder. To check, compare when the tablet pointer starts each stroke in `timeline.json` "moves". The committed clips were cut with the defaults (0.45 s / 0.1 s). Measured afterwards, the watch clip runs about 0.3 s behind its tablet clip, and scene B's tablet clip runs about 0.3 s early.

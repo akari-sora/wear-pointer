@@ -22,8 +22,8 @@
 # Recorders (device = in-guest `adb shell screenrecord`, emulator = host-side `adb emu screenrecord` WebM;
 # both show the mouse pointer on these images). Scene A: the tablet by the emulator at full size, the watch
 # in-guest (TABLET_REC, CTRL_REC). Scene B: the tablet in-guest at 1280x800 and the phone by the emulator at
-# 540x1200, 15 fps (TABLET_REC_B, CTRL_REC_B): a full-size host-side recording loads the host enough that
-# the phone app's touch events arrive in bursts, and its speed-dependent touchpad gain then jumps 2-3x.
+# 540x1200, 15 fps (TABLET_REC_B, CTRL_REC_B). With the tablet recorded host-side (at either size), or touch
+# dots on, the same phone stroke moved the pointer 2-5x farther and unevenly; this setup kept strokes even.
 # Output: $OUT (default tools/promo/capture/android-out/<date>-<time>), see manifest.json.
 setopt no_nomatch pipefail
 zmodload zsh/datetime
@@ -266,6 +266,12 @@ stop_rec() {  # key serial
   [[ -s $REC_FILE[$key] ]] && log "saved $REC_FILE[$key] ($(stat -f %z $REC_FILE[$key]) bytes)" || log "MISSING $REC_FILE[$key]"
 }
 
+dev_shot() {  # serial file: a screenshot through a file on the device (`exec-out screencap` once appended a
+  # FORTIFY warning from the device after the PNG data)
+  $A -s $1 shell screencap -p /sdcard/wp_shot.png && $A -s $1 pull /sdcard/wp_shot.png $2 >/dev/null
+  $A -s $1 shell rm -f /sdcard/wp_shot.png
+}
+
 host_shot() {  # name: the tablet screen, pointer included when the emulator renders it
   mkdir -p $OUT/shots/tmp
   t emu screenrecord screenshot $OUT/shots/tmp >/dev/null 2>&1
@@ -318,7 +324,7 @@ scene_a() {
   host_shot tablet_pointer_watch
   stop_rec tablet_a emulator-$TABLET_PORT
   stop_rec watch_a emulator-$WATCH_PORT
-  w exec-out screencap -p > $OUT/shots/watch_air.png
+  dev_shot emulator-$WATCH_PORT $OUT/shots/watch_air.png
   return $rc
 }
 
@@ -340,8 +346,7 @@ scene_b() {
   info phone_app "$(p shell dumpsys package $PKG | grep -m1 versionName | tr -d '\r ')"
   link_to_tablet emulator-$PHONE_PORT "$name" phone || { log "phone did not link to the tablet"; return 1; }
   p shell am start -n $PHONE_ACT >/dev/null
-  # Touch dots stay off unless SHOW_TOUCHES=1: drawing them makes the emulated phone drop frames, and the
-  # touchpad's speed-dependent gain then jumps (the same stroke moved the pointer 900 to 2200 px).
+  # Touch dots stay off unless SHOW_TOUCHES=1: with them on, the same stroke moved the pointer 900 to 2200 px.
   p shell settings put system show_touches ${SHOW_TOUCHES:-0}
   fresh_settings_on_tablet
   start_rec tablet_b emulator-$TABLET_PORT $TABLET_REC_B 1280x800
@@ -356,7 +361,7 @@ scene_b() {
   local mode label
   for mode label in laser Laser air Air touch Touchpad; do
     tap_by emulator-$PHONE_PORT text $label 5 && sleep 1.5
-    p exec-out screencap -p > $OUT/shots/phone_$mode.png
+    dev_shot emulator-$PHONE_PORT $OUT/shots/phone_$mode.png
     log "shot phone_$mode"
   done
   return $rc

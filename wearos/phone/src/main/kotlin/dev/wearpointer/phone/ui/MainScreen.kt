@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -82,7 +81,10 @@ internal fun MainScreen(
                 .padding(EdgeMarkerRoom),
         ) {
             val wide = maxWidth > maxHeight && maxWidth >= 560.dp
+            val stopped = ui.status == "Stopped"
             if (wide) {
+                // Landscape: status and mode on the left, the pad with its buttons on the right,
+                // so a short window (a phone on its side, large fonts) keeps every control in view.
                 Row(modifier = Modifier.fillMaxSize()) {
                     Column(
                         modifier = Modifier
@@ -91,13 +93,25 @@ internal fun MainScreen(
                             .verticalScroll(rememberScrollState())
                             .padding(end = 12.dp),
                     ) {
-                        Controls(ui, aiming, edge, onOpenSettings, onStop, onStart, padInline = false)
+                        Header(ui, aiming, edge, onOpenSettings)
+                        Spacer(Modifier.height(10.dp))
+                        PowerButton(stopped, onStop, onStart, Modifier.fillMaxWidth())
                     }
-                    PadAndStrip(ui = ui, modifier = Modifier.weight(0.56f).fillMaxHeight())
+                    Column(modifier = Modifier.weight(0.56f).fillMaxHeight()) {
+                        PadAndStrip(ui = ui, modifier = Modifier.weight(1f).fillMaxWidth())
+                        Spacer(Modifier.height(10.dp))
+                        Dock(ui = ui)
+                    }
                 }
             } else {
                 Column(modifier = Modifier.fillMaxSize()) {
-                    Controls(ui, aiming, edge, onOpenSettings, onStop, onStart, padInline = true)
+                    Header(ui, aiming, edge, onOpenSettings)
+                    Spacer(Modifier.height(10.dp))
+                    PadAndStrip(ui = ui, modifier = Modifier.weight(1f).fillMaxWidth().heightIn(min = 160.dp))
+                    Spacer(Modifier.height(10.dp))
+                    Dock(ui = ui)
+                    Spacer(Modifier.height(8.dp))
+                    PowerButton(stopped, onStop, onStart, Modifier.fillMaxWidth())
                 }
             }
         }
@@ -105,28 +119,15 @@ internal fun MainScreen(
     }
 }
 
-/**
- * Title, status, mode, hint and buttons. In portrait ([padInline]) the pad and
- * the scroll strip sit between the hint and the buttons and take the free height.
- */
+/** Title, status, pointing mode and, in LASER and AIR, which edge aims. */
 @Composable
-private fun ColumnScope.Controls(
+private fun Header(
     ui: PointerRuntime.UiState,
     aiming: Boolean,
     edge: ScreenEdge,
     onOpenSettings: () -> Unit,
-    onStop: () -> Unit,
-    onStart: () -> Unit,
-    padInline: Boolean,
 ) {
-    val stopped = ui.status == "Stopped"
-    // Beside the pad (wide windows) the column has little height: Start/Stop
-    // moves up into the title row instead of taking a row of its own.
-    TitleRow(
-        ui = ui,
-        onOpenSettings = onOpenSettings,
-        power = if (padInline) null else ({ PowerButton(stopped, onStop, onStart, Modifier) }),
-    )
+    TitleRow(ui = ui, onOpenSettings = onOpenSettings)
     Spacer(Modifier.height(10.dp))
     StatusCard(ui = ui)
     Spacer(Modifier.height(10.dp))
@@ -138,16 +139,6 @@ private fun ColumnScope.Controls(
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary,
         )
-    }
-    Spacer(Modifier.height(10.dp))
-    if (padInline) {
-        PadAndStrip(ui = ui, modifier = Modifier.weight(1f).fillMaxWidth().heightIn(min = 160.dp))
-        Spacer(Modifier.height(10.dp))
-    }
-    Dock(ui = ui)
-    if (padInline) {
-        Spacer(Modifier.height(8.dp))
-        PowerButton(stopped, onStop, onStart, Modifier.fillMaxWidth())
     }
 }
 
@@ -170,11 +161,7 @@ private fun PowerButton(stopped: Boolean, onStop: () -> Unit, onStart: () -> Uni
 }
 
 @Composable
-private fun TitleRow(
-    ui: PointerRuntime.UiState,
-    onOpenSettings: () -> Unit,
-    power: (@Composable () -> Unit)?,
-) {
+private fun TitleRow(ui: PointerRuntime.UiState, onOpenSettings: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -195,10 +182,6 @@ private fun TitleRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        if (power != null) {
-            Spacer(Modifier.width(8.dp))
-            power()
-        }
         TextButton(onClick = onOpenSettings) {
             Text(stringResource(R.string.settings), maxLines = 1)
         }

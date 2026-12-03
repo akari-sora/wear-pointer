@@ -125,13 +125,13 @@ class MainActivity : ComponentActivity() {
                 onClose = { finish() },
             )
         }
-        if (hasBlePermissions()) {
+        // Start on a fresh launch only. Rotation, a font or window size change
+        // recreates the activity, and must not undo the user's Stop.
+        if (savedInstanceState == null && hasBlePermissions()) {
             startPointer()
             // Bluetooth was granted earlier, so the combined request never ran.
             // Without notifications the session's notification is hidden; ask once.
-            if (savedInstanceState == null &&
-                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-            ) {
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }

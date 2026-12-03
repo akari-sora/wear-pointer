@@ -72,8 +72,13 @@ class VolumeKeyClicker(
         sink.dragDown(down)
     }
 
-    /** @return true when the event is consumed. */
-    fun onKeyUp(key: Key, eventNs: Long): Boolean = when (key) {
+    /**
+     * @param canceled the system cancelled the press (`KeyEvent.FLAG_CANCELED`,
+     * for example when focus moves away): a press that has not become a drag
+     * yet does not click. A drag already under way is still released.
+     * @return true when the event is consumed.
+     */
+    fun onKeyUp(key: Key, eventNs: Long, canceled: Boolean = false): Boolean = when (key) {
         Key.LEFT -> {
             val down = leftDownNs
             if (down == null) {
@@ -83,7 +88,7 @@ class VolumeKeyClicker(
                 if (dragging) {
                     dragging = false
                     sink.dragUp(eventNs)
-                } else {
+                } else if (!canceled) {
                     sink.leftClick(down)
                 }
                 leftDownNs = null

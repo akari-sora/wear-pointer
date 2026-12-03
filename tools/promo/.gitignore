@@ -5,3 +5,6 @@ dist
 
 # Ignore the output video from Git but not videos you import into src/.
 out
+
+# Raw emulator captures from capture/android-capture.sh (large; the aligned clips go to public/android/).
+capture/android-out/

@@ -57,6 +57,15 @@ fun PhoneApp(
         ) {
             when {
                 page == Page.PRIVACY -> PrivacyScreen(onBack = { page = Page.SETTINGS })
+                // Before Settings: Nearby devices can be revoked while the app is in the
+                // background, and Settings' Start must not try to run without it.
+                !bluetoothGranted -> NoticeScreen(
+                    title = R.string.notice_bt_title,
+                    body = if (permissionsBlocked) R.string.notice_bt_blocked_body else R.string.notice_bt_body,
+                    action = if (permissionsBlocked) R.string.notice_bt_open else R.string.notice_bt_allow,
+                    accent = AccentAmber,
+                    onAction = onRequestPermissions,
+                )
                 page == Page.SETTINGS -> SettingsScreen(
                     ui = ui,
                     volumeKeys = volumeKeys,
@@ -70,13 +79,6 @@ fun PhoneApp(
                     onClose = onClose,
                     onPrivacy = { page = Page.PRIVACY },
                     onBack = { page = Page.MAIN },
-                )
-                !bluetoothGranted -> NoticeScreen(
-                    title = R.string.notice_bt_title,
-                    body = if (permissionsBlocked) R.string.notice_bt_blocked_body else R.string.notice_bt_body,
-                    action = if (permissionsBlocked) R.string.notice_bt_open else R.string.notice_bt_allow,
-                    accent = AccentAmber,
-                    onAction = onRequestPermissions,
                 )
                 ui.peripheralUnsupported -> NoticeScreen(
                     title = R.string.notice_peripheral_title,

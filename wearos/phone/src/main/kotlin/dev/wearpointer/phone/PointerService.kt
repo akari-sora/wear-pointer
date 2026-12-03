@@ -24,6 +24,9 @@ class PointerService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            // The transport releases a held HID button as it closes; the BLE desktop
+            // releases one after 300 ms without aim. Nothing holds it here any more.
+            PhoneInput.leftButton.forget()
             PointerRuntime.teardown()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -47,6 +50,7 @@ class PointerService : Service() {
     }
 
     override fun onDestroy() {
+        PhoneInput.leftButton.forget()
         PointerRuntime.teardown()
         super.onDestroy()
     }

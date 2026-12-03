@@ -25,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.wearpointer.PointerRuntime
+import dev.wearpointer.phone.input.LeftButton
 import dev.wearpointer.phone.input.VolumeKeyClicker
 import dev.wearpointer.phone.ui.PhoneApp
 import dev.wearpointer.proto.Packets
@@ -46,12 +47,20 @@ class MainActivity : ComponentActivity() {
     private var bluetoothGranted by mutableStateOf(false)
 
     private val main = Handler(Looper.getMainLooper())
+    // The left button goes through PhoneInput.leftButton, so a volume-key drag
+    // and the pad never fight over it.
     private val volumeKeys: VolumeKeyClicker = VolumeKeyClicker(
         sink = object : VolumeKeyClicker.Sink {
-            override fun leftClick(downNs: Long) = PointerRuntime.leftClick(downNs)
+            override fun leftClick(downNs: Long) {
+                PhoneInput.leftButton.click(downNs)
+            }
             override fun rightClick() = PointerRuntime.rightClick()
-            override fun dragDown(downNs: Long) = PointerRuntime.drag(down = true, eventNs = downNs)
-            override fun dragUp(upNs: Long) = PointerRuntime.drag(down = false, eventNs = upNs)
+            override fun dragDown(downNs: Long) {
+                PhoneInput.leftButton.press(LeftButton.Source.VOLUME_KEY, downNs)
+            }
+            override fun dragUp(upNs: Long) {
+                PhoneInput.leftButton.release(LeftButton.Source.VOLUME_KEY, upNs)
+            }
             override fun scheduleHold(delayMs: Long) {
                 main.removeCallbacks(holdElapsed)
                 main.postDelayed(holdElapsed, delayMs)
@@ -120,18 +129,21 @@ class MainActivity : ComponentActivity() {
                 onRole = { PointerRuntime.setRole(it) },
                 onPair = { PointerRuntime.requestPairable(this) },
                 onDpi = { PointerRuntime.setDpi(it) },
-                onStop = { PointerRuntime.stop() },
+                onStop = { stopPointer() },
                 onStart = { startPointer() },
                 onClose = { finish() },
             )
         }
-        // Start on a fresh launch only. Rotation, a font or window size change
-        // recreates the activity, and must not undo the user's Stop.
-        if (savedInstanceState == null && hasBlePermissions()) {
+        // Start on a fresh launch, and when the system restores the activity in a
+        // new process. Rotation, a font or window size change recreates it in the
+        // same process: then a user Stop stays (PointerRuntime.userStopped).
+        if ((savedInstanceState == null || !PointerRuntime.userStopped) && hasBlePermissions()) {
             startPointer()
             // Bluetooth was granted earlier, so the combined request never ran.
             // Without notifications the session's notification is hidden; ask once.
-            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            if (savedInstanceState == null &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
                 notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
@@ -157,6 +169,13 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // A dialog or the shade took the keys: a press that has not become a drag
+        // must not click later, and a held drag is released now.
+        if (!hasFocus) volumeKeys.reset(SystemClock.elapsedRealtimeNanos())
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         val key = volumeKey(keyCode) ?: return super.onKeyDown(keyCode, event)
         val active = volumeKeysEnabled && PointerRuntime.state.value.let { it.connected && it.status != "Stopped" }
@@ -166,7 +185,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
         val key = volumeKey(keyCode) ?: return super.onKeyUp(keyCode, event)
-        return volumeKeys.onKeyUp(key, event.elapsedNs()) || super.onKeyUp(keyCode, event)
+        return volumeKeys.onKeyUp(key, event.elapsedNs(), canceled = event.isCanceled) ||
+            super.onKeyUp(keyCode, event)
     }
 
     private fun volumeKey(keyCode: Int): VolumeKeyClicker.Key? = when (keyCode) {
@@ -203,7 +223,21 @@ class MainActivity : ComponentActivity() {
         BLE_PERMISSIONS.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
     private fun startPointer() {
+        // Nearby devices can be revoked while the app is in the background. A
+        // connected-device foreground service cannot start without it, so ask
+        // instead of starting one that would fail.
+        if (!hasBlePermissions()) {
+            bluetoothGranted = false
+            requestBlePermissions()
+            return
+        }
         startForegroundService(Intent(this, PointerService::class.java))
+    }
+
+    private fun stopPointer() {
+        // Let go of a held left button first, so the host does not keep a drag.
+        PhoneInput.leftButton.releaseAny(SystemClock.elapsedRealtimeNanos())
+        PointerRuntime.stop()
     }
 
     private fun versionName(): String = runCatching {

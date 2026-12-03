@@ -79,7 +79,12 @@ internal fun SettingsScreen(
         item { Section { PageHeader(title = stringResource(R.string.settings), onBack = onBack) } }
 
         item { SectionTitle(R.string.sec_link) }
-        PointerRuntime.Role.entries.forEach { role ->
+        // ALT (the desktop advertises) needs `--role peripheral` on the desktop, which is
+        // not implemented yet, so the phone does not offer it. It stays listed only if it
+        // is already selected, so it can be switched away from.
+        PointerRuntime.Role.entries.filter {
+            it != PointerRuntime.Role.DESKTOP_ADVERTISES || it == ui.role
+        }.forEach { role ->
             item(key = role.name) {
                 val (title, desc) = when (role) {
                     PointerRuntime.Role.WATCH_ADVERTISES -> R.string.link_ble_title to R.string.link_ble_desc
@@ -130,12 +135,13 @@ internal fun SettingsScreen(
                                 onPair()
                             },
                             modifier = Modifier.fillMaxWidth(),
-                            enabled = !ui.connected,
                         ) {
                             Text(stringResource(R.string.pair_button))
                         }
+                        // While connected it lets go of the current host first, so another one
+                        // can take the single HID link.
                         Text(
-                            text = stringResource(R.string.pair_note),
+                            text = stringResource(if (ui.connected) R.string.pair_note_connected else R.string.pair_note),
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary,
                             modifier = Modifier.padding(top = 4.dp),

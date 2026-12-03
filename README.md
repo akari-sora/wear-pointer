@@ -13,6 +13,14 @@
 
 > **Full HD Demo Videos (1080p 30fps):** [16:9 繁體中文](https://gitlab.com/aa22396584/wear-pointer/-/raw/main/docs/assets/demo-16x9-zh.mp4) · [16:9 English](https://gitlab.com/aa22396584/wear-pointer/-/raw/main/docs/assets/demo-16x9-en.mp4) · [9:16 繁體中文 (Reels/Threads)](https://gitlab.com/aa22396584/wear-pointer/-/raw/main/docs/assets/demo-9x16-zh.mp4) · [9:16 English (Shorts/Reels)](https://gitlab.com/aa22396584/wear-pointer/-/raw/main/docs/assets/demo-9x16-en.mp4)
 
+**Now on Android:** the watch drives an Android tablet, and without a watch the phone is the pointer.
+
+[![wear-pointer on Android: a Wear OS watch moves an Android tablet's mouse pointer over BT HID, then a phone does it as a touchpad](docs/assets/android-demo-preview.gif)](https://gitlab.com/aa22396584/wear-pointer/-/raw/main/docs/assets/android-demo-16x9-en.mp4)
+
+> **Android demo videos (1080p 30fps):** [16:9 繁體中文](https://gitlab.com/aa22396584/wear-pointer/-/raw/main/docs/assets/android-demo-16x9-zh.mp4) · [16:9 English](https://gitlab.com/aa22396584/wear-pointer/-/raw/main/docs/assets/android-demo-16x9-en.mp4) · [9:16 繁體中文](https://gitlab.com/aa22396584/wear-pointer/-/raw/main/docs/assets/android-demo-9x16-zh.mp4) · [9:16 English](https://gitlab.com/aa22396584/wear-pointer/-/raw/main/docs/assets/android-demo-9x16-en.mp4)
+
+These were recorded on Android emulators, not on hardware yet: a round Wear OS watch, an Android 16 phone and an Android 16 tablet, linked over the emulators' virtual Bluetooth. The tablet runs no wear-pointer app; it pairs the watch, then the phone, as a standard Bluetooth mouse (`BT HID`). In `AIR` mode the watch scrolls the tablet's Settings with its crown, opens Display & touch and turns on Dark theme. In `TOUCH` mode the phone opens a page and clicks the back arrow. Screenshots are in [docs/assets/android/](docs/assets/android/).
+
 ![wear-pointer circular Wear OS spatial pointer showcase](docs/assets/showcase.png)
 
 Validated on a physical **Samsung Galaxy Watch7 (`SM-L310`, Wear OS 6 / Android 16)** with two connection tracks and three live-switchable pointing modes (`LASER` absolute aim, `AIR` relative gyro air mouse, and `TOUCH` watch-face touchpad):
@@ -69,7 +77,7 @@ Multi-monitor setups (side-by-side, stacked, L-shaped, mixed HiDPI, and negative
 - **Modes:** `LASER`, `AIR` and `TOUCH`, as on the watch. In `LASER` and `AIR`, hold the phone like a TV remote, screen up, and aim with the edge the app marks with a green bar: the top edge in the device's natural orientation, which on a tablet that starts in landscape is a long edge. `TOUCH` makes the screen a touchpad; finger travel is measured in millimetres, so the desktop's acceleration feels the same as on the watch.
 - **Buttons:** tap the pad to click, hold to drag, tap with two fingers to right-click. The strip beside the pad stands in for the bezel and scrolls. With **Volume keys as mouse buttons** on (Settings; on by default), volume up clicks (hold to drag) and volume down right-clicks while the app is open and linked.
 - **Links:** `BLE APP` (the default) works with the same Menu Bar / System Tray app as the watch. `BT HID` pairs the phone as a standard Bluetooth mouse. `ALT` is the desktop-advertises fallback.
-- **Status:** build it from source (see below); there is no release yet. The UI has been checked on Android 16 phone and tablet emulators only. It has not run on a physical phone, and neither Bluetooth link has been tested from a phone.
+- **Status:** build it from source (see below); there is no release yet. The UI has been checked on Android 16 phone and tablet emulators only, and it has not run on a physical phone. Between emulators, `BT HID` from a phone has driven a tablet (the Android demo above). `BLE APP` from a phone has not been tested.
 
 ## Developer & terminal CLI (`wear-pointer`)
 

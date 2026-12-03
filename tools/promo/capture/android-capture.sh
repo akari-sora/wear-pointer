@@ -19,9 +19,11 @@
 # A port already held by a different AVD is refused. Emulators this script starts are stopped on exit
 # unless --keep. Every adb call names its emulator with -s.
 #
-# Recorders: the tablet is recorded by the emulator itself (`adb emu screenrecord`, host-side WebM) because
-# the mouse pointer is a separate layer that the in-guest `screenrecord` may leave out; the watch and the
-# phone use `adb shell screenrecord`. Override with TABLET_REC=device|emulator, CTRL_REC=device|emulator.
+# Recorders (device = in-guest `adb shell screenrecord`, emulator = host-side `adb emu screenrecord` WebM;
+# both show the mouse pointer on these images). Scene A: the tablet by the emulator at full size, the watch
+# in-guest (TABLET_REC, CTRL_REC). Scene B: the tablet in-guest at 1280x800 and the phone by the emulator at
+# 540x1200, 15 fps (TABLET_REC_B, CTRL_REC_B): a full-size host-side recording loads the host enough that
+# the phone app's touch events arrive in bursts, and its speed-dependent touchpad gain then jumps 2-3x.
 # Output: $OUT (default tools/promo/capture/android-out/<date>-<time>), see manifest.json.
 setopt no_nomatch pipefail
 zmodload zsh/datetime
@@ -33,6 +35,7 @@ WATCH_AVD=${WATCH_AVD:-wp_media_round}; WATCH_PORT=${WATCH_PORT:-5590}
 PHONE_AVD=${PHONE_AVD:-wp_media_phone}; PHONE_PORT=${PHONE_PORT:-5592}
 TABLET_AVD=${TABLET_AVD:-wp_media_tablet}; TABLET_PORT=${TABLET_PORT:-5594}
 TABLET_REC=${TABLET_REC:-emulator}; CTRL_REC=${CTRL_REC:-device}
+TABLET_REC_B=${TABLET_REC_B:-device}; CTRL_REC_B=${CTRL_REC_B:-emulator}
 REC_LIMIT=${REC_LIMIT:-90}
 PKG=dev.wearpointer
 WATCH_ACT=$PKG/.MainActivity
@@ -221,6 +224,7 @@ link_to_tablet() {  # serial name kind
 }
 
 fresh_settings_on_tablet() {
+  t shell cmd uimode night no >/dev/null  # scene A ends on the Dark theme switch
   t shell am start -S -W -a android.settings.SETTINGS >/dev/null
   sleep 2
 }
@@ -228,17 +232,20 @@ fresh_settings_on_tablet() {
 # ------------------------------------------------------------------ recorders
 
 typeset -A REC_START REC_METHOD REC_FILE REC_PID
-start_rec() {  # key serial method
-  local key=$1 s=$2 m=$3
+start_rec() {  # key serial method [WxH] [fps, emulator method only]
+  local key=$1 s=$2 m=$3 size=$4 fps=$5
+  local -a opts=(--time-limit $REC_LIMIT --bit-rate 8000000)
+  [[ -n $size ]] && opts+=(--size $size)
   REC_METHOD[$key]=$m
   if [[ $m == emulator ]]; then
+    [[ -n $fps ]] && opts+=(--fps $fps)
     REC_FILE[$key]=$OUT/$key.webm
     REC_START[$key]=$(now)
-    $A -s $s emu screenrecord start --time-limit $REC_LIMIT --bit-rate 8000000 $REC_FILE[$key] >/dev/null
+    $A -s $s emu screenrecord start $opts $REC_FILE[$key] >/dev/null
   else
     REC_FILE[$key]=$OUT/$key.mp4
     REC_START[$key]=$(now)
-    $A -s $s shell screenrecord --bit-rate 8000000 --time-limit $REC_LIMIT /sdcard/$key.mp4 >/dev/null 2>&1 &
+    $A -s $s shell screenrecord $opts /sdcard/$key.mp4 >/dev/null 2>&1 &
     REC_PID[$key]=$!
   fi
   print -r -- "$key	$REC_START[$key]	$m	$REC_FILE[$key]" >> $OUT/recordings.tsv
@@ -282,12 +289,15 @@ wait_boot $TABLET_PORT || exit 1
 [[ $SCENE != a ]] && { wait_boot $PHONE_PORT || exit 1; }
 demo_mode emulator-$TABLET_PORT
 t shell settings put system pointer_location 0
+# Larger UI and mouse pointer, so both read well when the tablet is shown small in the video.
+t shell wm density ${TABLET_DENSITY:-480}
 
 info() { print -r -- "$1	$2" >> $OUT/info.tsv; }  # key value, for manifest.json
 info tablet_android "$(t shell getprop ro.build.version.release | tr -d '\r')"
 info tablet_size "$(t shell wm size | tr -d '\r' | tail -1 | awk '{print $NF}')"
 
 scene_a() {
+  w shell cmd bluetooth_manager enable >/dev/null 2>&1  # scene B turns it off
   install_apk emulator-$WATCH_PORT $WATCH_APK || return 1
   w shell am force-stop $PKG
   set_prefs emulator-$WATCH_PORT role=STANDARD_HID mode=AIR
@@ -313,7 +323,11 @@ scene_a() {
 }
 
 scene_b() {
-  [[ $SCENE == all ]] && w shell am force-stop $PKG  # one mouse at a time on the tablet
+  # One mouse at a time on the tablet: the watch app (scene A, or a kept emulator) lets go first. The
+  # watch's radio goes off too: emulators booted together can get the same Bluetooth address (here the
+  # watch and the tablet both had 09:00:00:bb:bb:bb), and then the phone reconnects to the watch.
+  w shell am force-stop $PKG 2>/dev/null || true
+  w shell cmd bluetooth_manager disable >/dev/null 2>&1 || true
   install_apk emulator-$PHONE_PORT $PHONE_APK || return 1
   p shell am force-stop $PKG
   set_prefs emulator-$PHONE_PORT role=STANDARD_HID mode=TOUCH
@@ -326,10 +340,12 @@ scene_b() {
   info phone_app "$(p shell dumpsys package $PKG | grep -m1 versionName | tr -d '\r ')"
   link_to_tablet emulator-$PHONE_PORT "$name" phone || { log "phone did not link to the tablet"; return 1; }
   p shell am start -n $PHONE_ACT >/dev/null
-  p shell settings put system show_touches 1
+  # Touch dots stay off unless SHOW_TOUCHES=1: drawing them makes the emulated phone drop frames, and the
+  # touchpad's speed-dependent gain then jumps (the same stroke moved the pointer 900 to 2200 px).
+  p shell settings put system show_touches ${SHOW_TOUCHES:-0}
   fresh_settings_on_tablet
-  start_rec tablet_b emulator-$TABLET_PORT $TABLET_REC
-  start_rec phone_b emulator-$PHONE_PORT $CTRL_REC
+  start_rec tablet_b emulator-$TABLET_PORT $TABLET_REC_B 1280x800
+  start_rec phone_b emulator-$PHONE_PORT $CTRL_REC_B 540x1200 15
   sleep 1.5
   python3 -I $HERE/android_choreo.py scene-b --phone emulator-$PHONE_PORT --host emulator-$TABLET_PORT --out $OUT/scene-b
   local rc=$?

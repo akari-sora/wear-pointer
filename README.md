@@ -58,6 +58,15 @@ Multi-monitor setups (side-by-side, stacked, L-shaped, mixed HiDPI, and negative
   - **`Display 1..N` (`--display 2` / `--display DP-1`)**: Locks `LASER` strictly inside a single chosen monitor — ideal for slide presentations on a projector without spilling onto speaker notes.
   - **`Span All Displays` (`--display all`)**: Maps the entire multi-monitor wall as one continuous wide laser canvas.
 
+## Android phone / tablet app
+
+`wearos/phone` brings the same pointer to people without a Wear OS watch: an Android phone or tablet (Android 13 or newer, with a gyroscope) does what the watch does, over the same links.
+
+- **Modes:** `LASER`, `AIR` and `TOUCH`, as on the watch. In `LASER` and `AIR`, hold the phone like a TV remote, screen up, and aim with the edge the app marks with a green bar: the top edge in the device's natural orientation, which on a tablet that starts in landscape is a long edge. `TOUCH` makes the screen a touchpad; finger travel is measured in millimetres, so the desktop's acceleration feels the same as on the watch.
+- **Buttons:** tap the pad to click, hold to drag, tap with two fingers to right-click. The strip beside the pad stands in for the bezel and scrolls. With **Volume keys as mouse buttons** on (Settings; on by default), volume up clicks (hold to drag) and volume down right-clicks while the app is open and linked.
+- **Links:** `BLE APP` (the default) works with the same Menu Bar / System Tray app as the watch. `BT HID` pairs the phone as a standard Bluetooth mouse. `ALT` is the desktop-advertises fallback.
+- **Status:** build it from source (see below); there is no release yet. The UI has been checked on Android 16 phone and tablet emulators only. It has not run on a physical phone, and neither Bluetooth link has been tested from a phone.
+
 ## Developer & terminal CLI (`wear-pointer`)
 
 Every release archive also includes the full terminal CLI binary (`wear-pointer` on Linux/macOS, `wear-pointer.exe` on Windows) with 100% of diagnostic, scripting, trace, and replay flags preserved:
@@ -90,7 +99,7 @@ wear-pointer [--tray | --no-tray] [--version] [--debug] [--role central|peripher
 
 | Path | What |
 | --- | --- |
-| `wearos/` | Kotlin / Jetpack Compose for Wear OS. 100 Hz IMU, BLE GATT server (`BLE APP`), standard `BluetoothHidDevice` mouse (`BT HID`), tap / hold / right-click / pause / center, rotary scroll. |
+| `wearos/` | Kotlin / Jetpack Compose. `app`: the Wear OS watch app (tap / hold / right-click / pause / center, rotary scroll). `phone`: the Android phone and tablet app (pad, scroll strip, volume-key buttons). `shared`: the code both run — 100 Hz IMU and aim, protocol v1, BLE GATT server (`BLE APP`), standard `BluetoothHidDevice` mouse (`BT HID`), `ALT` central — and its JVM tests. `probe`: emulator-only BLE central for the harness. |
 | `protocol/` | Protocol v1: UUIDs, packet bytes, the aim test vector. |
 | `receiver/` | Rust workspace. `core` (tested motion & live overrides), `bluetooth` (btleplug central), `platform` (Hyprland, macOS, Windows, log, optional uinput), `wear-pointer` (CLI + native Menu Bar / System Tray app). |
 | `tools/` | macOS `.app`/`.dmg` packagers, Linux installer (`install-linux.sh`), Linux/Hyprland BLE harness (`tools/harness/`), store asset generator (`tools/store-assets/`), and Remotion promo video project (`tools/promo/`). |
@@ -102,7 +111,8 @@ wear-pointer [--tray | --no-tray] [--version] [--debug] [--role central|peripher
 | --- | --- | --- |
 | Rust `cargo test` (`LASER` / `AIR` / `TOUCH` modes, multi-monitor `DesktopLayout` & negative-origin seam/corner clamping, `WatchInfo` & live tray overrides, ergonomic `1600 DPI`, OS cursor handoff, packets, loss, latency, 240 Hz follow, BLE shutdown & CoreBluetooth recovery) | yes, 71 tests on macOS / 71 on Linux | — |
 | Native Menu Bar / System Tray GUI + preserved CLI (`WearPointer.app` + `.dmg`, Windows `WearPointer.exe` GUI + `wear-pointer.exe` CLI, Linux `wear-pointer-app` SNI tray + `install-linux.sh`) | yes, all 3 desktop platforms built & smoke-tested on physical machines (including 3-monitor heterogeneous macOS setup) | — |
-| Wear OS `assembleRelease` / `bundleRelease` (R8 code + resource shrinking, `1.5 MB` APK), Standard Bluetooth HID (`BluetoothHidDevice`), and JVM unit tests | yes, JDK 21, `compileSdk = 35`, `targetSdk = 35`, 43 JVM unit tests (`HidMotionEngineTest` + protocol/motion), `v0.3.0` (`versionCode = 7`) installed on physical `SM-L310`; `v0.3.1` (`versionCode = 9`, Wear app quality fixes: round-safe layout at every font size, launch screen, Ongoing Activity) checked on 192dp and 227dp round Wear OS 5 emulators, not yet on the watch | — |
+| Wear OS `assembleRelease` / `bundleRelease` (R8 code + resource shrinking, `1.5 MB` APK), Standard Bluetooth HID (`BluetoothHidDevice`), and JVM unit tests | yes, JDK 21, `compileSdk = 35`, `targetSdk = 35`, 43 JVM unit tests in `wearos/shared` (`HidMotionEngineTest` + protocol/motion), `v0.3.0` (`versionCode = 7`) installed on physical `SM-L310`; `v0.3.1` (`versionCode = 9`, Wear app quality fixes: round-safe layout at every font size, launch screen, Ongoing Activity) checked on 192dp and 227dp round Wear OS 5 emulators, not yet on the watch | — |
+| Android phone / tablet app (`wearos/phone`: `LASER` / `AIR` / `TOUCH`, scroll strip, volume-key buttons, `BLE APP` / `BT HID` / `ALT`) | built (`compileSdk` / `targetSdk = 36`, R8 release), 13 JVM unit tests, UI checked on Android 16 phone and tablet emulators (portrait, landscape, font scale 1.3) | not yet run on a physical phone or tablet; neither Bluetooth link tested from a phone; not released |
 | Physical Watch7 (`SM-L310`) BLE peripheral, 100 Hz sensor rate, live DPI sync (`400–3200 DPI`), mid-drag drop & reconnect | yes: `~102 pkt/s`, `0.0%` loss across Omarchy BlueZ, Windows 11 WinRT, and macOS CoreBluetooth ([metrics](docs/acceptance-metrics.md), [evidence](docs/evidence/README.md)) | 10-minute stationary yaw drift characterization optional |
 | Hyprland cursor movement | yes, physical `SM-L310` → Omarchy Hyprland 0.56.2 (`zwlr_virtual_pointer_v1`, `hyprctl monitors` / `cursorpos`, multi-monitor + HiDPI + rotation) + QEMU harness | — |
 | macOS `CGEventPost`, Windows `SendInput` | yes, live physical `SM-L310` verified end-to-end on macOS (`WearPointer.app` CoreBluetooth + `CGEventPost`) and Windows 11 (`WinRT` + `SendInput`) ([evidence](docs/evidence/README.md)) | macOS prompts once for Bluetooth & Accessibility on `WearPointer.app` |
@@ -133,11 +143,22 @@ Wear OS 4 or newer (min SDK 33); validated on Wear OS 6. Open `wearos/` in Andro
 ```bash
 cd wearos
 export ANDROID_HOME="$HOME/android-sdk"
-./gradlew :app:assembleDebug :app:testDebugUnitTest
+./gradlew :app:assembleDebug :shared:testDebugUnitTest
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-No signing keys are in the repo. Release APKs on GitLab Releases are signed with the maintainer upload keystore kept outside the tree (`wearos/key.properties`, gitignored); source debug builds use the local debug keystore that Android Gradle Plugin creates automatically.
+### Android phone / tablet app
+
+Android 13 or newer (min SDK 33) with a gyroscope and Bluetooth LE. `compileSdk` and `targetSdk` are 36, which Google Play requires for phone apps; Android Gradle Plugin 8.7.3 predates API 36, so `wearos/gradle.properties` sets `android.suppressUnsupportedCompileSdk=36`. Install the `platforms;android-36` SDK package.
+
+```bash
+cd wearos
+export ANDROID_HOME="$HOME/android-sdk"
+./gradlew :phone:assembleDebug :phone:testDebugUnitTest
+adb install -r phone/build/outputs/apk/debug/phone-debug.apk
+```
+
+No signing keys are in the repo. Release builds of both Android apps use the same upload keystore. Release APKs on GitLab Releases are signed with the maintainer upload keystore kept outside the tree (`wearos/key.properties`, gitignored); source debug builds use the local debug keystore that Android Gradle Plugin creates automatically.
 
 ## Protocol
 

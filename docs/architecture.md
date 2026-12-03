@@ -59,7 +59,7 @@ Pause means the watch tracks while awake: the wake lock is released, the sensor 
 
 The Rust crate `wear-pointer-core` tests the integrator, the 1€ filter, projection, packet codec (including the vector in `protocol/SPEC.md`), sequence loss, relative latency, dead zone, click rewind, and the 240 Hz follower.
 
-The Wear OS module has JVM unit tests for the same aim vector and the same aim packet bytes, for `OutboundQueue` (ordering, sequence, retries, Center boundary, plus a seeded random simulation that checks sequence continuity, the Center boundary, and in-order discrete events across 300 runs), and for `SensorGapMonitor`. Those tests do not talk to a radio or a sensor.
+`wearos/shared`, the Android code the watch and phone apps share, has JVM unit tests for the same aim vector and the same aim packet bytes, for `OutboundQueue` (ordering, sequence, retries, Center boundary, plus a seeded random simulation that checks sequence continuity, the Center boundary, and in-order discrete events across 300 runs), and for `SensorGapMonitor`. Those tests do not talk to a radio or a sensor. The phone app (`wearos/phone`) has JVM tests for its own input logic: touch travel in millimetres, the volume-key click and drag, the aiming edge for each display rotation, the scroll strip, and how runtime statuses map to its texts.
 
 ## Hardware validation
 

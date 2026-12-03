@@ -19,10 +19,10 @@ Machine-specific values (where the Play service-account key is, the Console URL,
 ```sh
 cd wearos
 export ANDROID_HOME="$HOME/Library/Android/sdk" JAVA_HOME=$(/usr/libexec/java_home -v 17)
-./gradlew :app:testDebugUnitTest :app:lintRelease :app:assembleRelease :app:bundleRelease
+./gradlew :shared:testDebugUnitTest :app:lintRelease :app:assembleRelease :app:bundleRelease
 ```
 
-`wearos/` has no `local.properties`, so `ANDROID_HOME` has to be exported. Test the minified release APK, not the debug build: R8 and resource shrinking are where the launch screen and the Ongoing Activity would break.
+`wearos/` has no `local.properties`, so `ANDROID_HOME` has to be exported. The sensor, protocol and Bluetooth code is in `wearos/shared`, so its tests run there; `:app:lintRelease` lints it too (`checkDependencies`). Test the minified release APK, not the debug build: R8 and resource shrinking are where the launch screen and the Ongoing Activity would break.
 
 ## Upload and review
 
@@ -54,6 +54,26 @@ Two round emulators cover the sizes the review uses: `wearos_small_round` (192dp
 - Launch screen: `screenrecord` drops it, and on a start from the launcher the icon that flies to the centre is the launcher's own animation. To measure the app's launch icon, hold it with a temporary `setKeepOnScreenCondition` in a debug build and start with `am start --splashscreen-show-icon`.
 - Ongoing Activity: go to the watch face and look for the indicator (`uiautomator dump` shows "Ongoing Wear Pointer running in the background"), tap it, then Stop and confirm it is gone.
 - Bezel: `adb shell input rotaryencoder scroll --axis SCROLL,3`. It steps DPI on Settings and scrolls the Privacy and notice pages.
+
+## Phone and tablet app (`wearos/phone`)
+
+Nothing has been uploaded for it yet.
+
+| | |
+| --- | --- |
+| Play package | Set in `wearos/phone/build.gradle.kts`: `dev.wearpointer`, release `dev.wearpointer.app`, which puts it in the watch app's listing (the owner has not decided this yet; a separate listing needs another `applicationId`). |
+| Track | `production`: in a listing that already has a watch app, the phone build goes on the plain track, the watch build on `wear:production`. |
+| Version | Version codes must be unique across the form factors of one listing. Phone builds use 1001 and up; watch builds stay below 1000. |
+| Target API | 36. Google Play has required it for phone apps and their updates since 31 August 2026; watch apps need 35. AGP 8.7.3 predates API 36, hence `android.suppressUnsupportedCompileSdk=36` in `wearos/gradle.properties`. |
+| Signing | The same upload keystore as the watch app (`wearos/key.properties`). |
+
+```sh
+cd wearos
+export ANDROID_HOME="$HOME/Library/Android/sdk" JAVA_HOME=$(/usr/libexec/java_home -v 17)
+./gradlew :shared:testDebugUnitTest :phone:testDebugUnitTest :phone:lintRelease :phone:assembleRelease :phone:bundleRelease
+```
+
+Before the first upload: phone and tablet screenshots for the listing, a check in Play Console that the `connectedDevice` foreground-service declaration covers the phone build, and a run on a physical phone over both `BLE APP` and `BT HID`.
 
 ## Listing images
 

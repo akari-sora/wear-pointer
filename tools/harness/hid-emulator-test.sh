@@ -138,6 +138,26 @@ pair() {  # the host's pairing dialog sometimes does not come up on the first ta
   return 1
 }
 
+connect_host() {
+  local deadline=$((SECONDS + 20)) i
+  sleep 5
+  host_has_mouse && return 0
+  if h shell "dumpsys bluetooth_manager" 2>/dev/null | grep -A6 "Bonded devices" | grep -q "$WATCH_BT_NAME"; then
+    log "host has a bond: waiting for the watch to reconnect"
+    while (( SECONDS < deadline )); do
+      host_has_mouse && return 0
+      sleep 1
+    done
+    host_has_mouse && return 0
+    log "host has a bond: connecting from host Bluetooth settings"
+    host_connect_from_settings
+    for i in $(seq 1 10); do host_has_mouse && return 0; sleep 1; done
+    host_has_mouse && return 0
+    log "bond reuse failed (stale bond or new BD address?): pairing again"
+  fi
+  pair || log "pairing UI step failed"
+}
+
 R_LINK=FAIL; R_MOTION=FAIL; R_A=FAIL; R_B=FAIL
 
 start_emu $WATCH_AVD $WATCH_PORT || { print -r -- "RESULT emulator=FAIL (port $WATCH_PORT busy)"; exit 1; }
@@ -178,20 +198,7 @@ fi
 log "watch: $(w logcat -d -s wear-pointer:V | grep -E 'registered|HID ready|Connected|auto-connect' | tail -4 | tr '\n' ' ')"
 
 # Link: reuse the bond if the host has one (and the watch did not reconnect by itself), else pair.
-sleep 5
-if ! host_has_mouse; then
-  if h shell "dumpsys bluetooth_manager" 2>/dev/null | grep -A6 "Bonded devices" | grep -q "$WATCH_BT_NAME"; then
-    log "host has a bond: connecting from host Bluetooth settings"
-    host_connect_from_settings
-    for i in $(seq 1 10); do host_has_mouse && break; sleep 1; done
-    if ! host_has_mouse; then
-      log "bond reuse failed (stale bond or new BD address?): pairing again"
-      pair || log "pairing UI step failed"
-    fi
-  else
-    pair || log "pairing UI step failed"
-  fi
-fi
+connect_host
 for i in $(seq 1 20); do host_has_mouse && break; sleep 1; done
 if host_has_mouse && w logcat -d -s wear-pointer:V | grep -q "Connected"; then R_LINK=PASS; fi
 log "link=$R_LINK"

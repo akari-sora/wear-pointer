@@ -17,4 +17,5 @@ dependencyResolutionManagement {
 rootProject.name = "wear-pointer"
 include(":app")
 include(":shared")
+include(":phone")
 include(":probe")

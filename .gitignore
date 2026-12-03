@@ -3,7 +3,10 @@ target/
 wearos/.gradle/
 wearos/build/
 wearos/app/build/
+wearos/shared/build/
+wearos/phone/build/
 wearos/probe/build/
+wearos/.kotlin/
 wearos/local.properties
 wearos/.idea/
 *.iml

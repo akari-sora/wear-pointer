@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Wear Pointer</string>
+
+    <!-- Foreground notification -->
+    <string name="notif_channel">Pointer</string>
+    <string name="notif_text">Pointer running</string>
+    <string name="notif_stop">Stop</string>
+
+    <!-- Main screen -->
+    <string name="settings">Settings</string>
+    <string name="mode_laser">Laser</string>
+    <string name="mode_air">Air</string>
+    <string name="mode_touch">Touchpad</string>
+    <string name="mode_desc">Pointing mode: %1$s</string>
+    <string name="link_ble">BLE APP</string>
+    <string name="link_hid">BT HID</string>
+    <string name="link_alt">ALT</string>
+    <string name="status_detail">%1$s · %2$d DPI · %3$d Hz</string>
+    <string name="aim_hint">Aim with the %1$s edge. Hold it like a remote, screen up.</string>
+    <string name="edge_top">top</string>
+    <string name="edge_left">left</string>
+    <string name="edge_bottom">bottom</string>
+    <string name="edge_right">right</string>
+
+    <string name="pad_offline">OFFLINE</string>
+    <string name="pad_drag">DRAG LOCKED</string>
+    <string name="pad_paused">PAUSED</string>
+    <string name="pad_standby">STANDBY</string>
+    <string name="pad_slide">SLIDE</string>
+    <string name="pad_tap">TAP</string>
+    <string name="hint_start">Tap Start pointer below</string>
+    <string name="hint_drag_touch">Slide to drag</string>
+    <string name="hint_drag_release">Release to drop</string>
+    <string name="hint_paused_laser">Still tracking while paused</string>
+    <string name="hint_paused_clutch">Clutch: the cursor holds still</string>
+    <string name="hint_wait_ble">Open the Wear Pointer app on your computer</string>
+    <string name="hint_wait_hid">Pair this phone in the computer\'s Bluetooth settings</string>
+    <string name="hint_wait_alt">Looking for the computer</string>
+    <string name="hint_touch">Tap to click · hold to drag · two fingers for right click</string>
+    <string name="hint_pointer">Tap to click · hold to drag · two fingers for right click</string>
+    <string name="pad_desc_touch">Touchpad: slide to move the cursor, tap to click, hold to drag, tap with two fingers for a right click</string>
+    <string name="pad_desc_click">Click pad: tap for a left click, hold to drag, tap with two fingers for a right click</string>
+    <string name="scroll_desc">Scroll strip: slide up or down to scroll</string>
+
+    <string name="btn_right">Right click</string>
+    <string name="btn_center">Center</string>
+    <string name="btn_pause">Pause</string>
+    <string name="btn_resume">Resume</string>
+    <string name="btn_start">Start pointer</string>
+    <string name="btn_stop">Stop pointer</string>
+
+    <!-- Status, from PointerRuntime's status -->
+    <string name="st_stopped">Stopped</string>
+    <string name="st_sensor_gap">Sensors were paused and recentered. Press Center if the cursor is off.</string>
+    <string name="st_paused">Paused</string>
+    <string name="st_connected">Connected</string>
+    <string name="st_link_dropped">Link dropped: %1$s</string>
+    <string name="st_link_dropped_plain">Link dropped</string>
+    <string name="st_discoverable">Discoverable for 2 minutes. Pair it from the computer.</string>
+    <string name="st_bt_off">Bluetooth is off</string>
+    <string name="st_pair_settings">Pair this phone in the computer\'s Bluetooth settings</string>
+    <string name="st_hid_ready">Ready as a Bluetooth mouse. Pair it from the computer.</string>
+    <string name="st_hid_unsupported">This phone cannot act as a Bluetooth mouse. Use BLE APP.</string>
+    <string name="st_advertising">Waiting for the Wear Pointer app on your computer</string>
+    <string name="st_waiting">Waiting for a link</string>
+    <string name="st_scanning">Looking for the computer</string>
+    <string name="st_connecting">Connecting…</string>
+    <string name="st_starting">Starting…</string>
+    <string name="st_permission">Bluetooth permission needed</string>
+    <string name="st_sensor_missing">This device has no gyroscope or gravity sensor</string>
+    <string name="st_cannot_advertise">This phone cannot advertise Bluetooth LE. Use BT HID.</string>
+
+    <!-- Notices -->
+    <string name="notice_bt_title">Bluetooth needed</string>
+    <string name="notice_bt_body">Wear Pointer talks to your computer over Bluetooth. Allow Nearby devices to continue.</string>
+    <string name="notice_bt_blocked_body">Bluetooth was denied. Turn on Nearby devices in the app\'s permissions.</string>
+    <string name="notice_bt_allow">Allow Bluetooth</string>
+    <string name="notice_bt_open">Open settings</string>
+    <string name="notice_peripheral_title">BLE APP unavailable</string>
+    <string name="notice_peripheral_body">This phone cannot advertise Bluetooth LE, which BLE APP needs. BT HID pairs it as a standard Bluetooth mouse instead.</string>
+    <string name="notice_peripheral_action">Use BT HID</string>
+
+    <!-- Settings -->
+    <string name="back">Back</string>
+    <string name="sec_link">Link</string>
+    <string name="link_ble_title">BLE APP (desktop tray app)</string>
+    <string name="link_ble_desc">Fastest. Works with the Wear Pointer app for macOS, Windows and Linux.</string>
+    <string name="link_hid_title">BT HID (no install)</string>
+    <string name="link_hid_desc">A standard Bluetooth mouse for computers, tablets and TVs. Nothing to install.</string>
+    <string name="link_alt_title">ALT (desktop advertises)</string>
+    <string name="link_alt_desc">Fallback: the desktop app advertises and this phone connects to it.</string>
+    <string name="pair_button">Make discoverable for pairing</string>
+    <string name="pair_note">Then pair this phone from the computer\'s Bluetooth settings.</string>
+    <string name="sec_sensitivity">Sensitivity</string>
+    <string name="dpi_value">%1$d DPI</string>
+    <string name="dpi_reach">Laser reach ±%1$s°</string>
+    <string name="dpi_reset">Reset to %1$d</string>
+    <string name="sec_buttons">Buttons</string>
+    <string name="volume_keys_title">Volume keys as mouse buttons</string>
+    <string name="volume_keys_desc">Volume up clicks (hold to drag), volume down right-clicks. Only while linked and this app is open.</string>
+    <string name="sec_telemetry">Telemetry</string>
+    <string name="telemetry_rates">Sensor %1$d Hz · sent %2$d/s · dropped %3$d/s</string>
+    <string name="telemetry_aim">Aim left %1$s° · up %2$s°</string>
+    <string name="sec_about">About</string>
+    <string name="privacy">Privacy policy</string>
+    <string name="version">Version %1$s</string>
+    <string name="sec_pointer">Pointer</string>
+    <string name="close_app">Close app</string>
+    <string name="close_app_desc">The pointer keeps running. Stop it here or from the notification.</string>
+
+    <!-- Privacy: the same statements as the watch app -->
+    <string name="privacy_1">Zero personal data collected, stored, or shared.</string>
+    <string name="privacy_2">Motion sensors and Bluetooth stream locally to your computer cursor only.</string>
+    <string name="privacy_3">No internet permission, analytics, or ads.</string>
+    <string name="privacy_full">Full policy</string>
+    <string name="privacy_url" translatable="false">https://aa22396584.gitlab.io/wear-pointer/privacy.html</string>
+</resources>

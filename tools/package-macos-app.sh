@@ -52,7 +52,7 @@ cat > "$APP_DIR/Contents/Info.plist" <<EOF
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSBluetoothAlwaysUsageDescription</key>
-    <string>WearPointer connects to your Wear OS spatial pointer watch over Bluetooth LE.</string>
+    <string>WearPointer connects to the wear-pointer app on your Wear OS watch or Android phone over Bluetooth LE.</string>
 </dict>
 </plist>
 EOF

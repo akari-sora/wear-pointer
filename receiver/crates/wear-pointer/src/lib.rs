@@ -5,9 +5,11 @@
 //! free to host the native Menu Bar / System Tray event loop when enabled.
 
 pub mod autostart;
+pub mod scan_hint;
 pub mod tray;
 
 use anyhow::{Context, Result};
+use scan_hint::{scan_hint_log_line, ScanHint};
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -274,11 +276,12 @@ fn run_engine(
     let mut connected_peer_label: Option<String> = None;
     let mut latest_rx_hz = 0.0f64;
     let mut last_tray_push_s = f64::NEG_INFINITY;
+    let mut scan_hint = ScanHint::default();
 
     let pairing_note = if args.device.is_some() {
         "Device filter active."
     } else {
-        "No --device filter set (accepts first matching watch)."
+        "No --device filter set (accepts the first watch or phone found)."
     };
     logger.line(format!(
         "wear-pointer: cursor loop at {CURSOR_HZ} Hz ({} DPI, reach ±{:.1}°, {} mode{}, display={}: {}). {} {pairing_note}",
@@ -288,7 +291,7 @@ fn run_engine(
         if session.mode_override().is_some() {
             ", forced by desktop"
         } else {
-            "; the watch can switch it"
+            "; the watch or phone can switch it"
         },
         session.display_target().short_label(session.layout()),
         session.layout().summary(),
@@ -330,7 +333,7 @@ fn run_engine(
                                 mode_blurb(m)
                             ),
                             None => format!(
-                                "wear-pointer: mode override cleared -> following watch ({})",
+                                "wear-pointer: mode override cleared -> following the watch/phone ({})",
                                 session.effective_mode().label()
                             ),
                         });
@@ -343,7 +346,7 @@ fn run_engine(
                                 format!("wear-pointer: DPI override -> {d} DPI (desktop tray)")
                             }
                             None => format!(
-                                "wear-pointer: DPI override cleared -> following watch ({} DPI)",
+                                "wear-pointer: DPI override cleared -> following the watch/phone ({} DPI)",
                                 session.effective_dpi()
                             ),
                         });
@@ -399,7 +402,17 @@ fn run_engine(
                 trace.event(start.elapsed().as_secs_f64(), &event);
             }
             let actions = match event {
+                LinkEvent::Scanning => {
+                    scan_hint.scanning(start.elapsed().as_secs_f64());
+                    Vec::new()
+                }
+                LinkEvent::Found { .. } => {
+                    scan_hint.found();
+                    last_tray_push_s = f64::NEG_INFINITY;
+                    Vec::new()
+                }
                 LinkEvent::Connected { epoch, device } => {
+                    scan_hint.found();
                     link_epoch = epoch;
                     connected_peer_label = Some(device.clone());
                     last_tray_push_s = f64::NEG_INFINITY;
@@ -467,7 +480,7 @@ fn run_engine(
             {
                 if remote != forced && remote != last_remote_note.unwrap_or(forced) {
                     logger.line(format!(
-                        "wear-pointer: watch asked for {} mode; staying in {} (desktop override)",
+                        "wear-pointer: the watch/phone asked for {} mode; staying in {} (desktop override)",
                         remote.label(),
                         forced.label()
                     ));
@@ -549,6 +562,11 @@ fn run_engine(
             }
         }
 
+        if scan_hint.take_log(now) {
+            logger.line(scan_hint_log_line(args.device.as_deref()));
+            last_tray_push_s = f64::NEG_INFINITY;
+        }
+
         if let Some((ref bridge, _)) = tray_io {
             if now - last_tray_push_s >= 0.25 {
                 last_tray_push_s = now;
@@ -572,6 +590,7 @@ fn run_engine(
                     active_display_idx: session.active_display_index(),
                     rx_hz: latest_rx_hz,
                     accessibility_ok: true,
+                    scan_hint: link_epoch == 0 && scan_hint.active(now),
                 });
             }
         }
@@ -637,6 +656,8 @@ impl Trace {
 
     fn event(&mut self, t: f64, event: &LinkEvent) {
         let line = match event {
+            LinkEvent::Scanning => format!("{t:.6} scanning"),
+            LinkEvent::Found { device } => format!("{t:.6} found {device}"),
             LinkEvent::Connected { epoch, device } => format!("{t:.6} connected {epoch} {device}"),
             LinkEvent::Disconnected { epoch, reason } => {
                 format!("{t:.6} disconnected {epoch} {reason}")
@@ -982,6 +1003,16 @@ fn parse_trace_link_event(line: &str) -> Result<Option<(f64, LinkEvent)>> {
         .parse()
         .with_context(|| format!("invalid trace timestamp {ts_str:?}"))?;
     match kind {
+        "scanning" => Ok(Some((ts, LinkEvent::Scanning))),
+        "found" => {
+            // Device labels contain spaces ("SM-L310 (hci0/dev_…)"): keep the rest of the line.
+            let device = trimmed
+                .splitn(3, ' ')
+                .nth(2)
+                .unwrap_or("device")
+                .to_string();
+            Ok(Some((ts, LinkEvent::Found { device })))
+        }
         "connected" => {
             let epoch: u64 = parts
                 .next()
@@ -1172,5 +1203,24 @@ mod tests {
             }
             _ => panic!("expected packet"),
         }
+    }
+
+    #[test]
+    fn parses_trace_scanning_and_found_lines() {
+        let (t, ev) = parse_trace_link_event("0.512000 scanning")
+            .unwrap()
+            .unwrap();
+        assert!((t - 0.512).abs() < 1e-9);
+        assert_eq!(ev, LinkEvent::Scanning);
+
+        let (_, found) = parse_trace_link_event("3.000000 found Pixel 9 (hci0/dev_AA_BB)")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            found,
+            LinkEvent::Found {
+                device: "Pixel 9 (hci0/dev_AA_BB)".into()
+            }
+        );
     }
 }

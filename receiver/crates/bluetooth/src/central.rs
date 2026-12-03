@@ -323,7 +323,8 @@ async fn session(
         .start_scan(scan_filter)
         .await
         .context("start scan")?;
-    eprintln!("wear-pointer: scanning for the watch");
+    eprintln!("wear-pointer: scanning for the watch or phone");
+    incoming.send(LinkEvent::Scanning).ok();
 
     let found = wait_for_watch(adapter, service, device_filter, failed_until, shutdown).await;
     adapter.stop_scan().await.ok();
@@ -346,10 +347,15 @@ async fn session(
         .ok()
         .flatten()
         .and_then(|props| props.local_name)
-        .unwrap_or_else(|| "watch".to_string());
+        .unwrap_or_else(|| "device".to_string());
     let id = peripheral.id();
     eprintln!("wear-pointer: connecting to {name} ({id})");
     let id_text = id.to_string();
+    incoming
+        .send(LinkEvent::Found {
+            device: format!("{name} ({id_text})"),
+        })
+        .ok();
     let characteristic = match open_characteristic(&peripheral, pointer, shutdown).await {
         Ok(Some(c)) => c,
         Ok(None) => {
@@ -483,7 +489,7 @@ async fn open_characteristic(
         .into_iter()
         .find(|candidate| candidate.uuid == pointer)
         .map(Some)
-        .ok_or_else(|| anyhow!("watch is missing the pointer characteristic"))
+        .ok_or_else(|| anyhow!("device is missing the pointer characteristic"))
 }
 
 async fn wait_for_watch(
@@ -534,7 +540,7 @@ async fn wait_for_watch(
                 }
                 announced += 1;
                 if announced == 1 || announced.is_multiple_of(6) {
-                    eprintln!("wear-pointer: still scanning. Open wear-pointer on the watch and grant Bluetooth.");
+                    eprintln!("wear-pointer: still scanning. Open wear-pointer on the watch or phone and grant Bluetooth.");
                 }
             }
         }

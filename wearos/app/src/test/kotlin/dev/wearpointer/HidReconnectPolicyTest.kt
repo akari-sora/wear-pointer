@@ -55,9 +55,9 @@ class HidReconnectPolicyTest {
         hosts.candidates(bonds, "pc1", 0)
         assertFalse(hosts.disconnected("pc1"))
         assertTrue(writes.isEmpty())
-        hosts.connected("phone", 0)
-        hosts.connected("phone", 1)
-        hosts.connected("tv", 2)
+        hosts.connected("phone")
+        hosts.connected("phone")
+        hosts.connected("tv")
         assertEquals(listOf("phone", "tv"), writes)
         assertEquals("tv", policy(writes.last()).candidates(bonds, "pc1", 3).first())
     }
@@ -66,7 +66,7 @@ class HidReconnectPolicyTest {
         val hosts = policy("phone")
         assertFalse(hosts.disconnected("phone"))
         assertNull(hosts.nextRetryDelayMs())
-        hosts.connected("phone", 0)
+        hosts.connected("phone")
         assertFalse(hosts.disconnected("pc1"))
         assertTrue(hosts.disconnected("phone"))
         for (delay in listOf(2_000L, 5_000L, 10_000L, 30_000L, 60_000L)) {
@@ -84,10 +84,10 @@ class HidReconnectPolicyTest {
 
     @Test fun anySuccessfulConnectionCancelsTheOldBudgetAndANewLossGetsItsOwn() {
         val hosts = policy()
-        hosts.connected("phone", 0)
+        hosts.connected("phone")
         hosts.disconnected("phone")
         hosts.nextRetryDelayMs()
-        hosts.connected("pc1", 1)
+        hosts.connected("pc1")
         assertNull(hosts.nextRetryDelayMs())
         assertFalse(hosts.disconnected("phone"))
         assertTrue(hosts.disconnected("pc1"))
@@ -97,13 +97,13 @@ class HidReconnectPolicyTest {
 
     @Test fun stopRoleChangeAndBluetoothOffCancelPendingWorkAndIgnoreLateDisconnects() {
         val hosts = policy()
-        hosts.connected("tv", 0)
+        hosts.connected("tv")
         hosts.disconnected("tv")
         hosts.nextRetryDelayMs()
         hosts.transportClosed()
         assertNull(hosts.retryHost)
         assertNull(hosts.nextRetryDelayMs())
-        hosts.connected("tv", 1)
+        hosts.connected("tv")
         hosts.transportClosed()
         assertFalse(hosts.disconnected("tv"))
         assertEquals("tv", hosts.rememberedHost)
@@ -112,7 +112,7 @@ class HidReconnectPolicyTest {
     @Test fun unplugForgetsTheMatchingHostInEitherCallbackOrder() {
         for (disconnectFirst in listOf(false, true)) {
             val hosts = policy()
-            hosts.connected("tv", 0)
+            hosts.connected("tv")
             if (disconnectFirst) hosts.disconnected("tv")
             hosts.unplugged("tv")
             assertFalse(hosts.disconnected("tv"))
@@ -126,7 +126,7 @@ class HidReconnectPolicyTest {
 
     @Test fun unrelatedUnbondLeavesRetriesAloneAndUnrelatedUnplugCancelsWithoutForgetting() {
         val hosts = policy("phone")
-        hosts.connected("phone", 0)
+        hosts.connected("phone")
         hosts.disconnected("phone")
         hosts.unbonded("pc2")
         assertEquals("phone", hosts.retryHost)
@@ -138,7 +138,7 @@ class HidReconnectPolicyTest {
 
     @Test fun unbondBroadcastOrMissingStartupBondEachEraseTheSavedHost() {
         val hosts = policy("phone")
-        hosts.connected("phone", 0)
+        hosts.connected("phone")
         hosts.disconnected("phone")
         hosts.unbonded("phone")
         assertNull(hosts.nextRetryDelayMs())
@@ -149,21 +149,34 @@ class HidReconnectPolicyTest {
         assertEquals(listOf(null, null), writes)
     }
 
-    @Test fun pairPcReleasesALiveOrRetryingHostAndLetsANewHostWin() {
+    @Test fun pairPcStopsPagingTheReleasedHostAndLetsANewHostWin() {
         for (disconnected in listOf(false, true)) {
             val hosts = policy()
-            hosts.connected("phone", 0)
+            hosts.connected("phone")
             if (disconnected) hosts.disconnected("phone")
             assertEquals("phone", hosts.releaseForPairing(10, 120_000))
             assertNull(hosts.nextRetryDelayMs())
             assertNull(hosts.rememberedHost)
             assertFalse(hosts.disconnected("phone"))
-            assertFalse(hosts.connected("phone", 11)) // late page or incoming reconnect
-            assertEquals("pc2", hosts.candidates(bonds, "phone", 12).first())
-            assertTrue(hosts.connected("pc2", 13))
-            assertFalse(hosts.connected("phone", 14))
+            val order = hosts.candidates(bonds, "phone", 12)
+            assertEquals("pc2", order.first())
+            assertFalse("phone" in order)
+            hosts.connected("pc2")
             assertEquals("pc2", hosts.rememberedHost)
         }
+    }
+
+    @Test fun aHostThatConnectsByItselfDuringPairingIsAcceptedAndPagedAgain() {
+        // Pair PC is also how people re-pair or wake the computer they already use.
+        val hosts = policy("pc1")
+        hosts.releaseForPairing(0, 120_000)
+        assertFalse("pc1" in hosts.candidates(bonds, null, 1))
+        hosts.connected("pc1")
+        assertEquals("pc1", hosts.rememberedHost)
+        assertEquals("pc1", hosts.candidates(bonds, null, 2).first())
+        assertTrue(hosts.disconnected("pc1"))
+        assertEquals(2_000L, hosts.nextRetryDelayMs())
+        assertEquals("pc1", hosts.retryHost)
     }
 
     @Test fun pairingAlsoExcludesTheReleasedComputerFromFallbackUntilTheWindowEnds() {
@@ -172,7 +185,7 @@ class HidReconnectPolicyTest {
         hosts.releaseForPairing(100, 120_000)
         assertFalse("pc1" in hosts.candidates(bonds, "pc1", 120_099))
         assertEquals("pc1", hosts.candidates(bonds, "pc1", 120_100).first())
-        assertTrue(hosts.connected("pc1", 120_100))
+        hosts.connected("pc1")
         assertEquals(listOf(null, "pc1"), writes)
     }
 
@@ -184,20 +197,19 @@ class HidReconnectPolicyTest {
         assertNull(saved)
         val started = newTransport()
         assertEquals(listOf("pc2"), started.candidates(bonds, "pc1", 11, singleAttempt = true))
-        assertFalse(started.connected("pc1", 12))
-        assertTrue(started.connected("pc2", 13))
+        started.connected("pc2")
         assertEquals("pc2", saved)
     }
 
     @Test fun lateConnectedCallbackAfterUnbondDoesNotRestoreTheSavedAddress() {
         val hosts = policy("phone")
         hosts.unbonded("phone")
-        hosts.connected("phone", 1, bonded = false)
+        hosts.connected("phone", bonded = false)
         assertNull(hosts.rememberedHost)
         assertFalse(hosts.disconnected("phone"))
         assertNull(hosts.nextRetryDelayMs())
-        hosts.connected("phone", 2, bonded = false)
-        hosts.connected("phone", 3, bonded = true)
+        hosts.connected("phone", bonded = false)
+        hosts.connected("phone", bonded = true)
         assertEquals(listOf(null, "phone"), writes)
     }
 }

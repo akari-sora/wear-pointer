@@ -4,7 +4,11 @@ enum class HidHostFallback { WATCH, COMPUTERS_ONLY }
 
 internal enum class HidHostClass { COMPUTER, PHONE, AUDIO_VIDEO, WEARABLE, HEALTH, OTHER }
 
-/** A Pair PC request can span Stop → Start, which creates a new transport and retry budget. */
+/**
+ * Pair PC keeps the watch from paging the host it was using, so a new host can take the single HID link.
+ * The request can span Stop → Start, which creates a new transport and retry budget. A host that connects
+ * by itself is never refused: Pair PC is also how people re-pair or wake the computer they already use.
+ */
 internal class HidPairingWindow {
     private var address: String? = null
     private var untilMs = 0L
@@ -15,6 +19,11 @@ internal class HidPairingWindow {
         address = host ?: address?.takeIf { excludes(it, nowMs) }
         untilMs = nowMs + durationMs
         return address
+    }
+
+    /** The excluded host connected anyway: the user chose it, so it may be paged again. */
+    @Synchronized fun accepted(host: String) {
+        if (host == address) address = null
     }
 }
 
@@ -57,12 +66,12 @@ internal class HidReconnectPolicy(
         return if (singleAttempt) result.take(1) else result.toList()
     }
 
-    fun connected(address: String, nowMs: Long, bonded: Boolean = true): Boolean {
-        if (pairing.excludes(address, nowMs)) return false
+    /** Every established link is accepted, including one from a host Pair PC stopped paging. */
+    fun connected(address: String, bonded: Boolean = true) {
+        pairing.accepted(address)
         connectedHost = address
         retryStep = null
         if (bonded) remember(address) else if (address == rememberedHost) remember(null)
-        return true
     }
 
     /** A failed page also reports DISCONNECTED. Only the loss of a live link starts a budget. */
@@ -100,7 +109,7 @@ internal class HidReconnectPolicy(
         }
     }
 
-    /** Ignore a late completion or incoming reconnect from this host during discoverability. */
+    /** Stop paging the current host during discoverability. The bond and incoming links are untouched. */
     fun releaseForPairing(nowMs: Long, durationMs: Long): String? {
         val previous = pairing.release(rememberedHost, nowMs, durationMs)
         transportClosed()

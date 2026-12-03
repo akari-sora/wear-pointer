@@ -106,7 +106,7 @@ class HidMouseTransport(
                             return@onHandler
                         }
                         if (bondState == BluetoothDevice.BOND_BONDED && hostDevice == device) {
-                            reconnect.connected(device.address, SystemClock.elapsedRealtime())
+                            reconnect.connected(device.address)
                             return@onHandler
                         }
                         if (bondState != BluetoothDevice.BOND_BONDED || !radioOn || !appRegistered ||
@@ -444,10 +444,7 @@ class HidMouseTransport(
     private fun adoptConnectedHost(device: BluetoothDevice): Boolean {
         val bondState = runCatching { device.bondState }.getOrNull() ?: return false
         val bonded = bondState == BluetoothDevice.BOND_BONDED
-        if (!reconnect.connected(device.address, SystemClock.elapsedRealtime(), bonded)) {
-            runCatching { proxy?.disconnect(device) }
-            return false
-        }
+        reconnect.connected(device.address, bonded)
         handler.removeCallbacks(retryRunnable)
         val wasConnected = hostDevice != null
         hostDevice = device

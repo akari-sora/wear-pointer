@@ -101,6 +101,7 @@ class MainActivity : ComponentActivity() {
             permissionsBlocked = false
             startPointer()
         }
+        if (hasBlePermissions()) PointerRuntime.onActivityResume()
     }
 
     private fun requestBlePermissions() {

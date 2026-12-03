@@ -14,6 +14,10 @@ BIN_SRC="$1"
 OUT_DIR="$2"
 VERSION="${3:-0.4.0}"
 SIGN_ID="${4:--}"
+# CFBundleVersion has to grow with every release (v0.3.1 and v0.4.0 shipped 8):
+# 0.4.1 -> 401, 1.2.3 -> 10203. BUILD_NUMBER overrides it.
+IFS=. read -r V_MAJOR V_MINOR V_PATCH <<<"${VERSION%%[-+]*}"
+BUILD="${BUILD_NUMBER:-$((10#${V_MAJOR:-0} * 10000 + 10#${V_MINOR:-0} * 100 + 10#${V_PATCH:-0}))}"
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ICON_SRC="$REPO_ROOT/receiver/crates/wear-pointer/assets/AppIcon.icns"
@@ -46,7 +50,7 @@ cat > "$APP_DIR/Contents/Info.plist" <<EOF
     <key>CFBundleShortVersionString</key>
     <string>${VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>8</string>
+    <string>${BUILD}</string>
     <key>LSUIElement</key>
     <true/>
     <key>NSHighResolutionCapable</key>
@@ -59,42 +63,4 @@ EOF
 
 codesign --force --deep --sign "$SIGN_ID" "$APP_DIR"
 
-cat > "$OUT_DIR/wear-pointer" <<'EOF'
-#!/usr/bin/env bash
-# Developer / terminal CLI wrapper for WearPointer.app.
-# Preserves full CLI output in the terminal while resolving macOS TCC Bluetooth
-# and Accessibility permissions against dev.wearpointer.receiver.
-set -euo pipefail
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-APP_BIN="$SCRIPT_DIR/WearPointer.app/Contents/MacOS/wear-pointer"
-WANT_TRAY=0
-for arg in "$@"; do
-    case "$arg" in
-        -h|--help|--version|-V|--replay|--list-displays|--displays)
-            exec "$APP_BIN" "$@"
-            ;;
-        --tray)
-            WANT_TRAY=1
-            ;;
-    esac
-done
-EXTRA_ARGS=()
-if [[ "$WANT_TRAY" -eq 0 ]]; then
-    EXTRA_ARGS+=(--no-tray)
-fi
-LOG_FILE="${WEAR_POINTER_LOG:-/tmp/wear-pointer-macos.log}"
-echo "wear-pointer: launching WearPointer.app (logs -> $LOG_FILE; Ctrl-C to stop)" >&2
-: > "$LOG_FILE"
-open -W -n -g --stdout "$LOG_FILE" --stderr "$LOG_FILE" "$SCRIPT_DIR/WearPointer.app" --args "${EXTRA_ARGS[@]}" "$@" &
-OPEN_PID=$!
-tail -n +1 -f "$LOG_FILE" >&2 &
-TAIL_PID=$!
-cleanup() {
-    kill "$TAIL_PID" 2>/dev/null || true
-    pkill -TERM -f "$APP_BIN" 2>/dev/null || true
-    wait "$OPEN_PID" 2>/dev/null || true
-}
-trap cleanup INT TERM EXIT
-wait "$OPEN_PID" || true
-EOF
-chmod +x "$OUT_DIR/wear-pointer"
+install -m 755 "$REPO_ROOT/tools/release/macos-cli-wrapper.sh" "$OUT_DIR/wear-pointer"

@@ -348,6 +348,30 @@ class HidMotionEngineTest {
     }
 
     @Test
+    fun aHugeScrollSendsEveryWholeTickAndLeavesNoBacklog() {
+        val engine = HidMotionEngine()
+        // +32767 px is about 364 ticks down, more than one 8-bit Wheel report holds.
+        val reports = engine.process(Packets.scroll(1, 10_000L, 32_767))
+        assertEquals(-364, reports.sumOf { it.wheel })
+
+        // The scheduler splits it into reports the Wheel field can carry.
+        val scheduler = HidReportScheduler(minMotionIntervalMs = 7L)
+        val wire = mutableListOf<HidReport>()
+        var nowMs = 0L
+        var delay: Long? = null
+        for (report in reports) delay = scheduler.submit(report, nowMs) { wire.add(it) }
+        while (delay != null) {
+            nowMs += delay
+            delay = scheduler.flushDue(nowMs) { wire.add(it) }
+        }
+        assertEquals(listOf(-127, -127, -110), wire.map { it.wheel })
+
+        // A turn back up is not cancelled by ticks left over from the big scroll.
+        val up = engine.process(Packets.scroll(2, 20_000L, -136))
+        assertEquals(1, up.sumOf { it.wheel })
+    }
+
+    @Test
     fun reportSchedulerCoalescesSub7msAndBusyMotionWithoutCoalescingButtons() {
         val scheduler = HidReportScheduler(minMotionIntervalMs = 7L)
         val wire = ArrayList<HidReport>()

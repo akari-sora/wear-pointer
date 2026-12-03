@@ -301,7 +301,9 @@ class HidMotionEngine(
     private fun handleScroll(deltaPx: Int): List<HidReport> {
         if (deltaPx == 0) return emptyList()
         scrollResidual += (-deltaPx / SCROLL_PX_PER_WHEEL_TICK)
-        val ticks = scrollResidual.toInt().coerceIn(-HidReport.MAX_WHEEL_DELTA, HidReport.MAX_WHEEL_DELTA)
+        // Every whole tick goes out now. A report over the 8-bit Wheel field is split by
+        // HidReportScheduler, so nothing waits for the next scroll or cancels a turn back.
+        val ticks = scrollResidual.toInt()
         if (ticks == 0) return emptyList()
         scrollResidual -= ticks
         return listOf(HidReport(buttons = heldButtons, dx = 0, dy = 0, wheel = ticks))

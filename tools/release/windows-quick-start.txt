@@ -15,6 +15,11 @@ Wear Pointer for Windows 11 (v@VERSION@)
 Developer CLI:
   Run ".\wear-pointer.exe --list-displays" or ".\wear-pointer.exe --debug" in PowerShell.
 
-Zero-Install Alternative:
-  Open Settings on the watch or phone and switch the link to "BT HID" to pair it
-  directly in Windows Settings -> Bluetooth & devices -> Add device.
+Zero-Install Alternative (BT HID, a standard Bluetooth mouse):
+  1. In Wear Pointer, open Settings and switch the link to "BT HID".
+  2. Make it discoverable: on the watch tap "Pair PC", on the phone tap
+     "Make discoverable for pairing", and allow the Android prompt.
+     It stays discoverable for 2 minutes.
+  3. In Windows Settings -> Bluetooth & devices -> Add device -> Bluetooth,
+     pick the watch or phone.
+  After that it reconnects by itself.

@@ -20,8 +20,12 @@ nothing.
 | Replay | `receiver/crates/core/examples/replay.rs` | Feeds the probe log through the real desktop `PointerSession` with 240 Hz ticks and checks sequence, Center, and buttons |
 | Scenario | `tools/emulator-scenario.sh` | Drives gyro (`adb emu sensor set gyroscope`) and the watch UI (`adb shell input`) |
 
-The probe mirrors the receiver's 3 s silence rule (`SILENCE_TIMEOUT` in
-`receiver/crates/bluetooth/src/central.rs`).
+The probe ends a link after 3 s without a packet, like the receiver's
+`SILENCE_TIMEOUT` in `receiver/crates/bluetooth/src/central.rs`. Since 0.4.0
+the receiver waits up to 30 minutes instead while the watch is paused, and
+the probe does not. On the emulators a paused watch stays awake and keeps
+sending stats every second, so this difference does not end paused links
+there.
 
 Debug builds of the watch app accept
 `adb shell am broadcast -a dev.wearpointer.DEBUG_DROP_LINK`, which runs the
@@ -61,8 +65,15 @@ yaw is driven with gyro Y (`0:0.5:0`). Gyro Z barely turns the heading.
 - **The watch cannot end a link the central opened.** `cancelConnection` fails
   (`bta_gatts_cancel_open: failed`), and closing and rebuilding the GATT server
   only triggers Service Changed; the central stays connected and subscribed to
-  a dead characteristic. Killing the watch app does the same. Only the
-  central's silence rule ended those links. The receiver now has that rule.
+  a dead characteristic. Killing the watch app did the same in these runs.
+  Only the central's silence rule ended those links. The receiver now has
+  that rule.
+- 2026-12-03 (Wear OS API 35 round AVD, probe on API 36): Stop in the watch
+  app ended the link, paused and not paused, and so did `am force-stop` of
+  the paused app. The probe
+  logged `disconnected status=19` (ended by the watch) 1-2 s later, before
+  its own 3 s rule. Only closing and rebuilding the server, as a dropped
+  link does, still leaves the central connected.
 - Drag down followed by a forced link drop: the replayed desktop released the
   button. On a real receiver the 300 ms no-aim rule releases it first.
 

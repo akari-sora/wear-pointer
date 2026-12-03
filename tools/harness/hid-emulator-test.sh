@@ -111,7 +111,13 @@ host_connect_from_settings() {  # host taps the saved watch in Bluetooth setting
   h shell input keyevent KEYCODE_HOME
 }
 
-pair() {
+shot_both() {  # name: save both screens next to the log, for a failed UI step
+  w exec-out screencap -p > $H/$1-watch.png 2>/dev/null
+  h exec-out screencap -p > $H/$1-host.png 2>/dev/null
+  log "screens saved: $H/$1-watch.png $H/$1-host.png"
+}
+
+pair_once() {
   log "pairing: watch discoverable"
   w shell am start -a android.bluetooth.adapter.action.REQUEST_DISCOVERABLE \
     --ei android.bluetooth.adapter.extra.DISCOVERABLE_DURATION 300 >/dev/null
@@ -121,6 +127,15 @@ pair() {
   tap_by emulator-$HOST_PORT text Pair 15 || return 1          # leave "allow access to contacts" unticked
   tap_by emulator-$WATCH_PORT content-desc OK 15 || return 1
   h shell input keyevent KEYCODE_HOME
+}
+
+pair() {  # the host's pairing dialog sometimes does not come up on the first tap; try twice
+  pair_once && return 0
+  shot_both pair-fail-1
+  h shell input keyevent KEYCODE_BACK; h shell input keyevent KEYCODE_HOME; sleep 2
+  pair_once && return 0
+  shot_both pair-fail-2
+  return 1
 }
 
 R_LINK=FAIL; R_MOTION=FAIL; R_A=FAIL; R_B=FAIL

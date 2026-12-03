@@ -73,7 +73,13 @@ export ANDROID_HOME="$HOME/Library/Android/sdk" JAVA_HOME=$(/usr/libexec/java_ho
 ./gradlew :shared:testDebugUnitTest :phone:testDebugUnitTest :phone:lintRelease :phone:assembleRelease :phone:bundleRelease
 ```
 
-Before the first upload: phone and tablet screenshots for the listing, a check in Play Console that the `connectedDevice` foreground-service declaration covers the phone build, and a run on a physical phone over both `BLE APP` and `BT HID`.
+The first upload (0.4.0, 2026-12-03) went to review with three checks from this list still open:
+
+1. The listing still has the watch's description and screenshots. The service account cannot change it (step 4 above), so the phone and tablet screenshots and a description that mentions the phone app have to go in through Play Console. Send them after the 0.4.0 review ends: Play Console Help ("Control when app changes are reviewed and published") says a change submitted while others are in review may push the app to the back of the review queue.
+2. Nobody has checked in Play Console that the `connectedDevice` foreground-service declaration covers the phone build. The watch app has used that type since 0.1.0, so a declaration exists, and Play accepted the upload, but the declaration was written before the phone app existed.
+3. `BLE APP` has not run on a physical phone. `BT HID` has: a Galaxy Tab S9 with a Galaxy Note9 as the host.
+
+If review rejects the phone build, look at 1 and 2 first.
 
 ## Listing images
 

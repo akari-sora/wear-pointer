@@ -2,6 +2,7 @@ package dev.wearpointer
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.Service
 import android.bluetooth.BluetoothAdapter
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -84,6 +85,14 @@ object PointerRuntime : SensorEventListener, LinkListener {
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     private var appContext: Context? = null
+
+    /**
+     * The foreground service that hosts this runtime. Each app has its own
+     * service class (the watch's shows a Wear OS Ongoing Activity, the phone's a
+     * plain notification), so the service hands itself to [ensureStarted] and
+     * [stop] stops that class.
+     */
+    @Volatile private var hostService: Class<out Service>? = null
     private var sensorManager: SensorManager? = null
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
@@ -112,8 +121,13 @@ object PointerRuntime : SensorEventListener, LinkListener {
     @Volatile private var touchYCentiMm = 0
     @Volatile private var touchDown = false
 
+    /**
+     * Starts sampling and the saved Bluetooth role. The hosting foreground
+     * service passes itself as [context]; [stop] later stops that service.
+     */
     @Synchronized
     fun ensureStarted(context: Context) {
+        if (context is Service) hostService = context.javaClass
         if (started) {
             refreshPermissionFlag(context)
             return
@@ -322,7 +336,8 @@ object PointerRuntime : SensorEventListener, LinkListener {
     fun stop() {
         val context = appContext
         teardown()
-        context?.stopService(Intent(context, PointerService::class.java))
+        val service = hostService
+        if (context != null && service != null) context.stopService(Intent(context, service))
     }
 
     @Synchronized

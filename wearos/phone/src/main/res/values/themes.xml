@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        Dark instrument look, like the watch. Android 13+ (minSdk 33) draws the
+        launch screen itself from the launcher icon and this background, so no
+        splash-screen library is needed. Edge-to-edge is set in MainActivity.
+    -->
+    <style name="Theme.WearPointer" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowSplashScreenBackground">@android:color/black</item>
+        <item name="android:colorBackground">@android:color/black</item>
+    </style>
+</resources>

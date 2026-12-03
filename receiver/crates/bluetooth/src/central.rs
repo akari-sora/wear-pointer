@@ -4,7 +4,9 @@
 use crate::{LinkEvent, PointerLink};
 use anyhow::{anyhow, Context};
 use async_trait::async_trait;
-use btleplug::api::{Central, CentralEvent, Manager as _, Peripheral as _, ScanFilter};
+use btleplug::api::{
+    Central, CentralEvent, CentralState, Manager as _, Peripheral as _, ScanFilter,
+};
 use btleplug::platform::{Adapter, Manager};
 use futures::StreamExt;
 use std::collections::HashMap;
@@ -12,28 +14,36 @@ use std::pin::Pin;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
-use wear_pointer_core::{POINTER_UUID, SERVICE_UUID};
+use wear_pointer_core::{decode, Packet, POINTER_UUID, SERVICE_UUID};
 
 const STEP_TIMEOUT: Duration = Duration::from_secs(15);
 const FAILED_DEVICE_COOLDOWN: Duration = Duration::from_secs(8);
 
-/// No notification at all for this long ends the session. The watch sends a
-/// stats packet every second while it is connected, paused or not. Android
-/// cannot reliably drop a link the desktop opened: when the watch closes its
-/// GATT server (Stop, link drop after a failed notify, app restart) the link
-/// can stay up with this subscription dead, and no disconnect event arrives.
-/// Seen on two API 35/36 emulators; see docs/emulator-harness.md.
+/// An active watch sends stats every second. Silence can mean its GATT server
+/// closed without a disconnect event (see docs/emulator-harness.md).
 pub const SILENCE_TIMEOUT: Duration = Duration::from_secs(3);
+/// A paused watch can suspend its CPU and stop sending stats on a live link.
+/// A watch-side Stop with no link event is indistinguishable until this cap.
+const PAUSED_SILENCE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
-/// Why `pump_link` returned. The notification stream staying open is not a
-/// reason to keep the session; `DeviceDisconnected` is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+fn silence_timeout(paused: bool) -> Duration {
+    if paused {
+        PAUSED_SILENCE_TIMEOUT
+    } else {
+        SILENCE_TIMEOUT
+    }
+}
+
+/// Why the receiver stopped reading the current subscription.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PumpStop {
     DeviceDisconnected,
     NotificationsEnded,
     EventsEnded,
     /// Nothing arrived for the silence timeout.
-    Silent,
+    Silent {
+        paused: bool,
+    },
     /// Local process requested graceful shutdown.
     Shutdown,
 }
@@ -48,6 +58,29 @@ pub enum PumpAdapterEvent {
 enum SessionOutcome {
     Disconnected(&'static str),
     Shutdown,
+}
+
+#[derive(Default)]
+struct RetryBackoff {
+    step: usize,
+    last_error: Option<String>,
+}
+
+impl RetryBackoff {
+    fn failure(&mut self, error: &str) -> (Duration, bool) {
+        const SECONDS: [u64; 5] = [1, 2, 5, 10, 30];
+        let delay = Duration::from_secs(SECONDS[self.step]);
+        self.step = (self.step + 1).min(SECONDS.len() - 1);
+        let changed = self.last_error.as_deref() != Some(error);
+        if changed {
+            self.last_error = Some(error.to_owned());
+        }
+        (delay, changed)
+    }
+
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
 }
 
 pub struct CentralLink {
@@ -104,66 +137,74 @@ impl Default for CentralLink {
 #[async_trait]
 impl PointerLink for CentralLink {
     async fn run(&mut self, incoming: Sender<LinkEvent>, clock: Instant) -> anyhow::Result<()> {
-        let (mut _manager, mut adapter) = self.open_adapter(true).await?;
+        let mut opened = None;
+        let mut retry = RetryBackoff::default();
         if let Some(filter) = &self.device {
             eprintln!("wear-pointer: device filter active: {filter:?}");
         }
         let mut epoch = 0u64;
         let mut failed_until: HashMap<String, Instant> = HashMap::new();
         let mut shutdown = self.shutdown.clone();
-        let mut dead_streak = 0u32;
         loop {
             if is_shutdown(&shutdown) {
                 return Ok(());
             }
-            epoch = epoch.wrapping_add(1);
-            failed_until.retain(|_, until| *until > Instant::now());
-            match session(
-                &adapter,
-                self.service,
-                self.pointer,
-                self.device.as_deref(),
-                &mut failed_until,
-                &mut shutdown,
-                epoch,
-                clock,
-                &incoming,
-            )
-            .await
-            {
+            let announce = retry.last_error.is_none();
+            let result = if let Some((_, adapter)) = &opened {
+                epoch = epoch.wrapping_add(1);
+                failed_until.retain(|_, until| *until > Instant::now());
+                session(
+                    adapter,
+                    self.service,
+                    self.pointer,
+                    self.device.as_deref(),
+                    &mut failed_until,
+                    &mut shutdown,
+                    epoch,
+                    clock,
+                    &incoming,
+                    announce,
+                )
+                .await
+            } else {
+                tokio::select! {
+                    () = wait_shutdown(&mut shutdown) => return Ok(()),
+                    res = self.open_adapter(announce) => match res {
+                        Ok(pair) => {
+                            opened = Some(pair);
+                            continue;
+                        }
+                        Err(err) => Err(err),
+                    },
+                }
+            };
+            let delay = match result {
                 Ok(SessionOutcome::Shutdown) => return Ok(()),
                 Ok(SessionOutcome::Disconnected(reason)) => {
-                    dead_streak = 0;
-                    eprintln!("wear-pointer: watch disconnected ({reason})")
+                    retry.reset();
+                    eprintln!("wear-pointer: watch disconnected ({reason}); scanning again");
+                    Duration::from_secs(1)
                 }
                 Err(err) => {
                     let text = format!("{err:#}");
-                    eprintln!("wear-pointer: bluetooth session ended: {text}");
-                    if adapter_is_dead(&text) {
-                        dead_streak += 1;
+                    // A closed CoreBluetooth worker channel cannot serve a new scan.
+                    let action = if adapter_is_dead(&text) {
+                        opened = None;
+                        "reopening the adapter"
+                    } else {
+                        "retrying"
+                    };
+                    let (delay, changed) = retry.failure(&text);
+                    if changed {
+                        eprintln!("wear-pointer: bluetooth session ended: {text}; {action}");
                     }
+                    delay
                 }
-            }
+            };
             tokio::select! {
                 () = wait_shutdown(&mut shutdown) => return Ok(()),
-                () = tokio::time::sleep(Duration::from_secs(1)) => {}
+                () = tokio::time::sleep(delay) => {}
             }
-            // btleplug's CoreBluetooth worker thread can panic on a racy
-            // subscribe ("We should still have a future at this point!"). Its
-            // channel is then closed for good and every later scan fails, so
-            // the adapter has to be rebuilt instead of retried.
-            if dead_streak > 0 {
-                eprintln!("wear-pointer: bluetooth adapter stopped responding; reopening it");
-                match self.open_adapter(false).await {
-                    Ok((manager, fresh)) => {
-                        _manager = manager;
-                        adapter = fresh;
-                        dead_streak = 0;
-                    }
-                    Err(err) => eprintln!("wear-pointer: reopening bluetooth failed: {err:#}"),
-                }
-            }
-            eprintln!("wear-pointer: scanning again");
         }
     }
 }
@@ -193,8 +234,6 @@ impl CentralLink {
         })?;
         if announce {
             eprintln!("wear-pointer: bluetooth adapter ready ({info}), role=central");
-        } else {
-            eprintln!("wear-pointer: bluetooth adapter reopened ({info})");
         }
         Ok((manager, adapter))
     }
@@ -207,9 +246,17 @@ fn adapter_is_dead(error_text: &str) -> bool {
     lower.contains("channel closed") || lower.contains("receiving on a closed channel")
 }
 
+fn check_scan_power(state: CentralState) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        state != CentralState::PoweredOff,
+        "bluetooth adapter powered off"
+    );
+    Ok(())
+}
+
 /// Read notifications until the peripheral disconnects, even if the
 /// notification stream stays open across the drop (btleplug 0.9+), or until
-/// nothing has arrived for `silence`.
+/// the silence watchdog expires.
 #[cfg(test)]
 pub async fn pump_link(
     notifications: Pin<Box<dyn futures::Stream<Item = Vec<u8>> + Send>>,
@@ -217,19 +264,9 @@ pub async fn pump_link(
     epoch: u64,
     clock: Instant,
     incoming: &Sender<LinkEvent>,
-    silence: Duration,
 ) -> PumpStop {
     let mut shutdown = None;
-    pump_link_until(
-        notifications,
-        events,
-        epoch,
-        clock,
-        incoming,
-        silence,
-        &mut shutdown,
-    )
-    .await
+    pump_link_until(notifications, events, epoch, clock, incoming, &mut shutdown).await
 }
 
 pub async fn pump_link_until(
@@ -238,19 +275,24 @@ pub async fn pump_link_until(
     epoch: u64,
     clock: Instant,
     incoming: &Sender<LinkEvent>,
-    silence: Duration,
     shutdown: &mut Option<tokio::sync::watch::Receiver<bool>>,
 ) -> PumpStop {
-    let quiet = tokio::time::sleep(silence);
+    let mut paused = false;
+    let quiet = tokio::time::sleep(silence_timeout(paused));
     tokio::pin!(quiet);
     loop {
         tokio::select! {
             () = wait_shutdown(shutdown) => return PumpStop::Shutdown,
-            () = &mut quiet => return PumpStop::Silent,
+            () = &mut quiet => return PumpStop::Silent { paused },
             packet = notifications.next() => {
                 match packet {
                     Some(bytes) => {
-                        quiet.as_mut().reset(tokio::time::Instant::now() + silence);
+                        // Only Pause changes the timeout. A packet that does not decode is
+                        // forwarded as before: SPEC.md drops it, it does not end the link.
+                        if let Ok(Packet::Pause { paused: state, .. }) = decode(&bytes) {
+                            paused = state;
+                        }
+                        quiet.as_mut().reset(tokio::time::Instant::now() + silence_timeout(paused));
                         let event = LinkEvent::Packet {
                             epoch,
                             received_at_s: clock.elapsed().as_secs_f64(),
@@ -306,6 +348,7 @@ async fn session(
     epoch: u64,
     clock: Instant,
     incoming: &Sender<LinkEvent>,
+    announce: bool,
 ) -> anyhow::Result<SessionOutcome> {
     // On Linux/BlueZ, `SetDiscoveryFilter(UUIDs=[...])` (used by btleplug when
     // `ScanFilter::services` is non-empty) drops Wear OS BLE advertisements whose
@@ -319,14 +362,30 @@ async fn session(
     } else {
         ScanFilter::default()
     };
+    // CoreBluetooth can accept a scan request while powered off. Subscribe
+    // before reading the state so a power change during setup is seen too.
+    let scan_events = adapter.events().await.context("scan events")?;
+    if let Ok(state) = adapter.adapter_state().await {
+        check_scan_power(state)?;
+    }
     adapter
         .start_scan(scan_filter)
         .await
         .context("start scan")?;
-    eprintln!("wear-pointer: scanning for the watch or phone");
+    if announce {
+        eprintln!("wear-pointer: scanning for the watch or phone");
+    }
     incoming.send(LinkEvent::Scanning).ok();
 
-    let found = wait_for_watch(adapter, service, device_filter, failed_until, shutdown).await;
+    let found = wait_for_watch(
+        adapter,
+        scan_events,
+        service,
+        device_filter,
+        failed_until,
+        shutdown,
+    )
+    .await;
     adapter.stop_scan().await.ok();
     let peripheral = match found? {
         Some(p) => p,
@@ -349,7 +408,9 @@ async fn session(
         .and_then(|props| props.local_name)
         .unwrap_or_else(|| "device".to_string());
     let id = peripheral.id();
-    eprintln!("wear-pointer: connecting to {name} ({id})");
+    if announce {
+        eprintln!("wear-pointer: connecting to {name} ({id})");
+    }
     let id_text = id.to_string();
     incoming
         .send(LinkEvent::Found {
@@ -432,23 +493,16 @@ async fn session(
         CentralEvent::DeviceDisconnected(disconnected) if disconnected.to_string() == id_text => {
             PumpAdapterEvent::Disconnected
         }
+        CentralEvent::StateUpdate(CentralState::PoweredOff) => PumpAdapterEvent::Disconnected,
         _ => PumpAdapterEvent::Other,
     }));
-    let stop = pump_link_until(
-        notify_bytes,
-        disconnects,
-        epoch,
-        clock,
-        incoming,
-        SILENCE_TIMEOUT,
-        shutdown,
-    )
-    .await;
+    let stop = pump_link_until(notify_bytes, disconnects, epoch, clock, incoming, shutdown).await;
     let reason = match stop {
         PumpStop::DeviceDisconnected => "device disconnected",
         PumpStop::NotificationsEnded => "notification stream ended",
         PumpStop::EventsEnded => "adapter events ended",
-        PumpStop::Silent => "no packet for 3 s; watch stopped sending",
+        PumpStop::Silent { paused: false } => "no packet for 3 s; watch stopped sending",
+        PumpStop::Silent { paused: true } => "no packet for 30 min while paused",
         PumpStop::Shutdown => "shutdown",
     };
     incoming
@@ -458,10 +512,9 @@ async fn session(
         })
         .ok();
     let _ = tokio::time::timeout(Duration::from_secs(2), peripheral.disconnect()).await;
-    if stop == PumpStop::Shutdown {
-        Ok(SessionOutcome::Shutdown)
-    } else {
-        Ok(SessionOutcome::Disconnected(reason))
+    match stop {
+        PumpStop::Shutdown => Ok(SessionOutcome::Shutdown),
+        _ => Ok(SessionOutcome::Disconnected(reason)),
     }
 }
 
@@ -494,12 +547,12 @@ async fn open_characteristic(
 
 async fn wait_for_watch(
     adapter: &Adapter,
+    mut events: Pin<Box<dyn futures::Stream<Item = CentralEvent> + Send>>,
     service: Uuid,
     device_filter: Option<&str>,
     failed_until: &mut HashMap<String, Instant>,
     shutdown: &mut Option<tokio::sync::watch::Receiver<bool>>,
 ) -> anyhow::Result<Option<btleplug::platform::Peripheral>> {
-    let mut events = adapter.events().await.context("scan events")?;
     let mut announced = 0u32;
     loop {
         tokio::select! {
@@ -513,6 +566,10 @@ async fn wait_for_watch(
                 // `DeviceDiscovered` on BlueZ can be synthesized from D-Bus cache
                 // for a rotated-away RPA whose RSSI was not cleared on connect abort.
                 let (id, is_live_rx) = match event {
+                    CentralEvent::StateUpdate(state) => {
+                        check_scan_power(state)?;
+                        continue;
+                    }
                     CentralEvent::ServicesAdvertisement { id, services } if services.contains(&service) => (Some(id), true),
                     CentralEvent::DeviceUpdated(id) => (Some(id), true),
                     CentralEvent::DeviceDiscovered(id) => (Some(id), false),
@@ -624,6 +681,44 @@ mod tests {
 
     use super::*;
     use futures::channel::mpsc;
+    use futures::{poll, stream};
+    use wear_pointer_core::{HEADER_LEN, KIND_PAUSE, KIND_STATS, VERSION};
+
+    fn frame(seq: u8, kind: u8, payload: &[u8]) -> Vec<u8> {
+        let mut bytes = vec![VERSION, kind, seq, 0, 0, 0, 0, 0];
+        bytes.extend_from_slice(payload);
+        bytes
+    }
+
+    #[test]
+    fn retry_delays_cap_and_log_changes_until_a_success_resets_them() {
+        let mut retry = RetryBackoff::default();
+        for (error, seconds, changed) in [
+            ("powered off", 1, true),
+            ("powered off", 2, false),
+            ("channel closed", 5, true),
+            ("channel closed", 10, false),
+            ("channel closed", 30, false),
+            ("channel closed", 30, false),
+        ] {
+            assert_eq!(
+                retry.failure(error),
+                (Duration::from_secs(seconds), changed)
+            );
+        }
+        retry.reset();
+        assert_eq!(
+            retry.failure("channel closed"),
+            (Duration::from_secs(1), true)
+        );
+    }
+
+    #[test]
+    fn only_a_known_powered_off_adapter_prevents_a_scan() {
+        assert!(check_scan_power(CentralState::PoweredOff).is_err());
+        assert!(check_scan_power(CentralState::PoweredOn).is_ok());
+        assert!(check_scan_power(CentralState::Unknown).is_ok());
+    }
 
     #[tokio::test]
     async fn device_disconnected_ends_the_session_while_notifications_stay_open() {
@@ -637,8 +732,16 @@ mod tests {
             7,
             clock,
             &incoming_tx,
-            Duration::from_secs(30),
         );
+        tokio::pin!(pump);
+        notify_tx
+            .unbounded_send(frame(1, KIND_PAUSE, &[1]))
+            .unwrap();
+        assert!(poll!(pump.as_mut()).is_pending());
+        assert!(matches!(
+            incoming_rx.try_recv(),
+            Ok(LinkEvent::Packet { epoch: 7, .. })
+        ));
         event_tx
             .unbounded_send(PumpAdapterEvent::Disconnected)
             .expect("event stream open");
@@ -653,27 +756,28 @@ mod tests {
 
     /// The watch closed its GATT server but the link stayed up: the stream
     /// stays open, no disconnect event comes, and nothing arrives.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_silent_link_ends_the_session() {
         let (notify_tx, notify_rx) = mpsc::unbounded::<Vec<u8>>();
         let (_event_tx, event_rx) = mpsc::unbounded();
         let (incoming_tx, incoming_rx) = std::sync::mpsc::channel();
         let clock = Instant::now();
-        notify_tx.unbounded_send(vec![1, 8]).expect("open");
+        notify_tx
+            .unbounded_send(frame(1, KIND_STATS, &[0; 8]))
+            .expect("open");
         let stop = tokio::time::timeout(
-            Duration::from_secs(2),
+            Duration::from_secs(4),
             pump_link(
                 Box::pin(notify_rx),
                 Box::pin(event_rx),
                 3,
                 clock,
                 &incoming_tx,
-                Duration::from_millis(150),
             ),
         )
         .await
         .expect("silence watchdog fired");
-        assert_eq!(stop, PumpStop::Silent);
+        assert_eq!(stop, PumpStop::Silent { paused: false });
         assert!(matches!(
             incoming_rx.try_recv(),
             Ok(LinkEvent::Packet { epoch: 3, .. })
@@ -682,35 +786,118 @@ mod tests {
     }
 
     /// Packets keep resetting the watchdog.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn steady_packets_keep_the_session() {
         let (notify_tx, notify_rx) = mpsc::unbounded::<Vec<u8>>();
         let (_event_tx, event_rx) = mpsc::unbounded();
         let (incoming_tx, _incoming_rx) = std::sync::mpsc::channel();
         let clock = Instant::now();
         let feeder = tokio::spawn(async move {
-            for _ in 0..10 {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-                if notify_tx.unbounded_send(vec![1, 8]).is_err() {
+            for seq in 0..10 {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                if notify_tx
+                    .unbounded_send(frame(seq, KIND_STATS, &[0; 8]))
+                    .is_err()
+                {
                     break;
                 }
             }
             notify_tx
         });
-        let started = Instant::now();
+        let started = tokio::time::Instant::now();
         let stop = pump_link(
             Box::pin(notify_rx),
             Box::pin(event_rx),
             1,
             clock,
             &incoming_tx,
-            Duration::from_millis(150),
         )
         .await;
-        assert_eq!(stop, PumpStop::Silent);
-        // 10 packets 50 ms apart, then 150 ms of quiet.
-        assert!(started.elapsed() >= Duration::from_millis(600));
+        assert_eq!(stop, PumpStop::Silent { paused: false });
+        assert!(started.elapsed() >= Duration::from_secs(13));
         drop(feeder);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stats_preserve_the_paused_cap_and_resume_restores_the_active_timeout() {
+        for (next, paused, seconds) in [
+            (frame(2, KIND_STATS, &[0; 8]), true, 1800),
+            (frame(2, KIND_PAUSE, &[0]), false, 3),
+        ] {
+            assert_eq!(silence_timeout(paused), Duration::from_secs(seconds));
+            let (notify_tx, notify_rx) = mpsc::unbounded();
+            let (incoming_tx, _incoming_rx) = std::sync::mpsc::channel();
+            let pump = pump_link(
+                Box::pin(notify_rx),
+                Box::pin(stream::pending()),
+                1,
+                Instant::now(),
+                &incoming_tx,
+            );
+            tokio::pin!(pump);
+            notify_tx
+                .unbounded_send(frame(1, KIND_PAUSE, &[1]))
+                .unwrap();
+            assert!(poll!(pump.as_mut()).is_pending());
+            tokio::time::advance(Duration::from_secs(1799)).await;
+            assert!(poll!(pump.as_mut()).is_pending());
+
+            notify_tx.unbounded_send(next).unwrap();
+            assert!(poll!(pump.as_mut()).is_pending());
+            tokio::time::advance(Duration::from_secs(seconds - 1)).await;
+            assert!(poll!(pump.as_mut()).is_pending());
+            let stop = tokio::time::timeout(Duration::from_secs(2), pump)
+                .await
+                .unwrap();
+            assert_eq!(stop, PumpStop::Silent { paused });
+        }
+    }
+
+    #[tokio::test]
+    async fn closed_notifications_end_a_paused_session() {
+        let packets = vec![frame(1, KIND_PAUSE, &[1])];
+        let (incoming_tx, incoming_rx) = std::sync::mpsc::channel();
+        let stop = pump_link(
+            Box::pin(stream::iter(packets)),
+            Box::pin(stream::pending()),
+            1,
+            Instant::now(),
+            &incoming_tx,
+        )
+        .await;
+        assert_eq!(stop, PumpStop::NotificationsEnded);
+        assert_eq!(incoming_rx.try_iter().count(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_packet_that_does_not_decode_keeps_a_paused_link() {
+        // SPEC.md: receivers drop other versions and ignore unknown kinds.
+        let (notify_tx, notify_rx) = mpsc::unbounded();
+        let (incoming_tx, incoming_rx) = std::sync::mpsc::channel();
+        let pump = pump_link(
+            Box::pin(notify_rx),
+            Box::pin(stream::pending()),
+            1,
+            Instant::now(),
+            &incoming_tx,
+        );
+        tokio::pin!(pump);
+        notify_tx
+            .unbounded_send(frame(1, KIND_PAUSE, &[1]))
+            .unwrap();
+        let mut truncated = frame(2, KIND_PAUSE, &[]);
+        truncated.truncate(HEADER_LEN);
+        notify_tx.unbounded_send(truncated).unwrap();
+        let mut other_version = frame(3, KIND_PAUSE, &[0]);
+        other_version[0] = VERSION + 1;
+        notify_tx.unbounded_send(other_version).unwrap();
+        assert!(poll!(pump.as_mut()).is_pending());
+        tokio::time::advance(Duration::from_secs(60)).await;
+        assert!(
+            poll!(pump.as_mut()).is_pending(),
+            "still paused, so the 3 s rule does not apply"
+        );
+        assert_eq!(incoming_rx.try_iter().count(), 3);
     }
 
     #[test]
@@ -747,14 +934,17 @@ mod tests {
         ));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn shutdown_signal_ends_the_session_immediately() {
-        let (_notify_tx, notify_rx) = mpsc::unbounded::<Vec<u8>>();
+        let (notify_tx, notify_rx) = mpsc::unbounded::<Vec<u8>>();
         let (_event_tx, event_rx) = mpsc::unbounded();
-        let (incoming_tx, _incoming_rx) = std::sync::mpsc::channel();
+        let (incoming_tx, incoming_rx) = std::sync::mpsc::channel();
         let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
         let mut shutdown = Some(shutdown_rx);
         let clock = Instant::now();
+        notify_tx
+            .unbounded_send(frame(1, KIND_PAUSE, &[1]))
+            .unwrap();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(40)).await;
             let _ = shutdown_tx.send(true);
@@ -767,12 +957,15 @@ mod tests {
                 9,
                 clock,
                 &incoming_tx,
-                Duration::from_secs(30),
                 &mut shutdown,
             ),
         )
         .await
         .expect("shutdown stopped pump_link_until");
         assert_eq!(stop, PumpStop::Shutdown);
+        assert!(matches!(
+            incoming_rx.try_recv(),
+            Ok(LinkEvent::Packet { epoch: 9, .. })
+        ));
     }
 }

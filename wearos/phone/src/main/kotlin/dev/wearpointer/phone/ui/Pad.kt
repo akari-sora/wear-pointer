@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,7 +44,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.ScrollAxisRange
 import androidx.compose.ui.semantics.contentDescription
@@ -64,6 +64,7 @@ import dev.wearpointer.phone.input.LeftButton
 import dev.wearpointer.phone.input.NotchCounter
 import dev.wearpointer.phone.input.PadRules
 import dev.wearpointer.phone.input.ScrollScale
+import dev.wearpointer.phone.input.TouchTravel
 import dev.wearpointer.phone.input.TouchUnits
 import dev.wearpointer.proto.Packets
 import kotlinx.coroutines.withTimeoutOrNull
@@ -88,7 +89,10 @@ private fun ClickPad(ui: PointerRuntime.UiState, modifier: Modifier) {
     var dragging by remember { mutableStateOf(false) }
     var sliding by remember { mutableStateOf(false) }
     // Held through TalkBack or Switch Access (long-click action), until released the same way.
-    var a11yHolding by remember { mutableStateOf(false) }
+    // Read from the process-wide owner: a hold started before Settings (or a rotation) is still
+    // shown and can still be released when this pad is created again.
+    val holder by PhoneInput.leftButton.holderFlow.collectAsState()
+    val a11yHolding = holder == LeftButton.Source.ACCESSIBILITY
     val holdProgress = remember { Animatable(0f) }
     val view = LocalView.current
     val metrics = LocalContext.current.resources.displayMetrics
@@ -109,11 +113,6 @@ private fun ClickPad(ui: PointerRuntime.UiState, modifier: Modifier) {
         } else if (!pressing && !dragging) {
             holdProgress.snapTo(0f)
         }
-    }
-
-    // Stop or a service stop releases or forgets the hold behind the UI's back.
-    LaunchedEffect(ui.status, ui.connected) {
-        if (a11yHolding && PhoneInput.leftButton.holder != LeftButton.Source.ACCESSIBILITY) a11yHolding = false
     }
 
     val stopped = ui.status == "Stopped"
@@ -169,13 +168,7 @@ private fun ClickPad(ui: PointerRuntime.UiState, modifier: Modifier) {
     val centerLabel = stringResource(R.string.btn_center)
     val laser = ui.mode == PointerRuntime.Mode.ABSOLUTE
     val toggleA11yHold = {
-        val now = SystemClock.elapsedRealtimeNanos()
-        a11yHolding = if (a11yHolding) {
-            PhoneInput.leftButton.release(LeftButton.Source.ACCESSIBILITY, now)
-            false
-        } else {
-            PhoneInput.leftButton.press(LeftButton.Source.ACCESSIBILITY, now)
-        }
+        PhoneInput.leftButton.toggle(LeftButton.Source.ACCESSIBILITY, SystemClock.elapsedRealtimeNanos())
     }
 
     Column(
@@ -191,13 +184,10 @@ private fun ClickPad(ui: PointerRuntime.UiState, modifier: Modifier) {
                 onClick(label = clickLabel) {
                     PhoneInput.leftButton.click(SystemClock.elapsedRealtimeNanos())
                 }
-                onLongClick(label = holdLabel) {
-                    toggleA11yHold()
-                    true
-                }
+                onLongClick(label = holdLabel) { toggleA11yHold() }
                 customActions = buildList {
                     add(CustomAccessibilityAction(rightLabel) { PointerRuntime.rightClick(); true })
-                    add(CustomAccessibilityAction(holdLabel) { toggleA11yHold(); true })
+                    add(CustomAccessibilityAction(holdLabel) { toggleA11yHold() })
                     if (laser) add(CustomAccessibilityAction(centerLabel) { PointerRuntime.center(); true })
                 }
             }
@@ -302,10 +292,9 @@ private suspend fun PointerInputScope.padGestures(
         var moved = false
         var holding = false
         var twoFinger = false
-        // Every finger's first position, and the farthest any of them travelled.
-        val starts = HashMap<PointerId, Offset>()
-        starts[down.id] = down.position
-        var maxTravel = 0f
+        // Every finger's first position, and the farthest any of them travelled (lift included).
+        val travel = TouchTravel()
+        travel.track(down.id.value, down.position.x, down.position.y)
         try {
             while (true) {
                 val waitingForHold = !moved && !holding && !twoFinger
@@ -325,16 +314,13 @@ private suspend fun PointerInputScope.padGestures(
                     continue
                 }
                 event.changes.forEach { it.consume() }
-                event.changes.forEach { change ->
-                    val start = starts.getOrPut(change.id) { change.position }
-                    if (change.pressed) maxTravel = maxOf(maxTravel, (change.position - start).getDistance())
-                }
+                event.changes.forEach { change -> travel.track(change.id.value, change.position.x, change.position.y) }
                 if (event.changes.none { it.pressed }) {
                     if (!moved && !holding) {
                         if (twoFinger) {
                             val upMs = event.changes.maxOf { it.uptimeMillis }
                             if (PadRules.twoFingerIsRightClick(
-                                    maxTravelPx = maxTravel,
+                                    maxTravelPx = travel.max,
                                     slopPx = slopPx,
                                     durationMs = upMs - down.uptimeMillis,
                                     holdMs = Packets.HOLD_TO_DRAG_MS,

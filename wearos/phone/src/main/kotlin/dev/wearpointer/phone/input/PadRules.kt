@@ -1,5 +1,24 @@
 package dev.wearpointer.phone.input
 
+/**
+ * The farthest any finger of one gesture travelled from where it went down.
+ * Every change counts, including the lift: a finger can report its last move
+ * only in its up event, and that displacement must still rule out a tap.
+ */
+class TouchTravel {
+    private val starts = HashMap<Long, Pair<Float, Float>>()
+
+    var max = 0f
+        private set
+
+    fun track(pointerId: Long, x: Float, y: Float) {
+        val (sx, sy) = starts.getOrPut(pointerId) { x to y }
+        val dx = x - sx
+        val dy = y - sy
+        max = maxOf(max, kotlin.math.sqrt(dx * dx + dy * dy))
+    }
+}
+
 /** Rules the pad and the main screen apply, kept here so they can be unit-tested. */
 object PadRules {
     /**

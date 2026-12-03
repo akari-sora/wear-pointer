@@ -92,4 +92,28 @@ class LeftButtonTest {
         button.release(Source.PAD, 4)
         assertEquals(listOf("down@1", "up@4"), wire)
     }
+
+    @Test
+    fun anAccessibilityHoldOutlivesThePadThatStartedIt() {
+        // The finding: hold through the accessibility action, open Settings, come back.
+        // The pad is created again; only the process-wide owner remembers the hold.
+        assertTrue(button.toggle(Source.ACCESSIBILITY, 1))
+        assertEquals(Source.ACCESSIBILITY, button.holderFlow.value)
+        // The new pad reads the hold from the owner, so its action releases it.
+        val newPadSeesHold = button.holderFlow.value == Source.ACCESSIBILITY
+        assertTrue(newPadSeesHold)
+        assertTrue(button.toggle(Source.ACCESSIBILITY, 2))
+        assertNull(button.holderFlow.value)
+        // And left clicks work again.
+        assertTrue(button.click(3))
+        assertEquals(listOf("down@1", "up@2", "click@3"), wire)
+    }
+
+    @Test
+    fun theAccessibilityToggleDoesNotTakeAButtonAnotherSourceHolds() {
+        assertTrue(button.press(Source.VOLUME_KEY, 1))
+        assertFalse(button.toggle(Source.ACCESSIBILITY, 2))
+        assertEquals(Source.VOLUME_KEY, button.holderFlow.value)
+        assertEquals(listOf("down@1"), wire)
+    }
 }

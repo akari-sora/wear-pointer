@@ -37,7 +37,7 @@
     <string name="hint_paused_clutch">Clutch: the cursor holds still</string>
     <string name="hint_wait_ble">Open the Wear Pointer app on your computer</string>
     <string name="hint_wait_hid">Pair this phone in the computer\'s Bluetooth settings</string>
-    <string name="hint_wait_alt">Looking for the computer</string>
+    <string name="hint_wait_alt">ALT is not supported by the desktop app yet</string>
     <string name="hint_touch">Tap to click · hold to drag · two fingers for right click</string>
     <string name="hint_pointer">Tap to click · hold to drag · two fingers for right click</string>
     <string name="pad_desc_touch">Touchpad: slide to move the cursor, tap to click, hold to drag, tap with two fingers for a right click</string>
@@ -95,7 +95,7 @@
     <string name="link_hid_title">BT HID (no install)</string>
     <string name="link_hid_desc">A standard Bluetooth mouse for computers, tablets and TVs. Nothing to install.</string>
     <string name="link_alt_title">ALT (desktop advertises)</string>
-    <string name="link_alt_desc">Fallback: the desktop app advertises and this phone connects to it.</string>
+    <string name="link_alt_desc">Not supported yet: the desktop app cannot advertise, so this link never connects. Choose BLE APP or BT HID.</string>
     <string name="pair_button">Make discoverable for pairing</string>
     <string name="pair_note">Then pair this phone from the computer\'s Bluetooth settings.</string>
     <string name="pair_note_connected">This lets go of the connected computer, then makes this phone discoverable for 2 minutes. Pair it from the new computer\'s Bluetooth settings.</string>

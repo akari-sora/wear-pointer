@@ -1,6 +1,7 @@
 package dev.wearpointer.phone
 
 import dev.wearpointer.phone.input.PadRules
+import dev.wearpointer.phone.input.TouchTravel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -32,5 +33,33 @@ class PadRulesTest {
         // minimum and the screen scrolls by the difference.
         assertEquals(400, PadRules.padHeight(viewportPx = 600, fixedPx = 900, minPadPx = 400))
         assertEquals(400, PadRules.padHeight(viewportPx = 1_300, fixedPx = 900, minPadPx = 400))
+    }
+
+    @Test
+    fun aDisplacementThatFirstShowsAtTheLiftStillRulesOutTheTap() {
+        // The finding: only pressed changes were measured, so a finger that reported its
+        // 80 px move only in its up event still made a right click.
+        val travel = TouchTravel()
+        travel.track(pointerId = 1, x = 100f, y = 100f)
+        travel.track(pointerId = 2, x = 300f, y = 100f)
+        travel.track(pointerId = 1, x = 100f, y = 100f)
+        travel.track(pointerId = 2, x = 300f, y = 100f)
+        assertEquals(0f, travel.max, 0f)
+        // Both fingers lift; finger 2 lifts 80 px to the right of where it went down.
+        travel.track(pointerId = 1, x = 100f, y = 100f)
+        travel.track(pointerId = 2, x = 380f, y = 100f)
+        assertEquals(80f, travel.max, 0.001f)
+        assertFalse(PadRules.twoFingerIsRightClick(maxTravelPx = travel.max, slopPx = slop, durationMs = 120, holdMs = hold))
+    }
+
+    @Test
+    fun travelIsTheFarthestOfAnyFingerFromItsOwnStart() {
+        val travel = TouchTravel()
+        travel.track(pointerId = 7, x = 0f, y = 0f)
+        travel.track(pointerId = 7, x = 3f, y = 4f)
+        travel.track(pointerId = 9, x = 50f, y = 50f)
+        travel.track(pointerId = 7, x = 0f, y = 1f)
+        assertEquals(5f, travel.max, 0.001f)
+        assertTrue(PadRules.twoFingerIsRightClick(maxTravelPx = travel.max, slopPx = slop, durationMs = 120, holdMs = hold))
     }
 }

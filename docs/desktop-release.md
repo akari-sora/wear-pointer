@@ -7,7 +7,7 @@ How the desktop receiver gets to [GitLab Releases](https://gitlab.com/aa22396584
 | `WearPointer-vX-aarch64-macos.dmg` | an Apple Silicon Mac | `WearPointer.app` and an `Applications` link (`tools/package-macos-dmg.sh`) |
 | `wear-pointer-vX-aarch64-macos.tar.gz` | the same Mac | `WearPointer.app` and the terminal wrapper `wear-pointer` (`tools/release/macos-cli-wrapper.sh`) |
 | `wear-pointer-vX-x86_64-windows.zip` | Windows 11 x64 with the MSVC build tools and rustup | `WearPointer.exe` (the tray app: `wear-pointer-app.exe` renamed), `wear-pointer.exe` (the CLI), `Quick Start.txt` (`tools/release/windows-quick-start.txt` with the version filled in) |
-| `wear-pointer-vX-x86_64-linux.tar.gz` | Docker `rust:1-bookworm` on x86_64 (glibc 2.36, so the binaries run on that and newer distributions) | `wear-pointer`, `wear-pointer-app`, `install-linux.sh`, `icon-64.png` |
+| `wear-pointer-vX-x86_64-linux.tar.gz` | Docker `rust:1-bookworm` on x86_64 (the v0.4.0 binaries need glibc 2.35 or newer: Debian 12, Ubuntu 22.04 and later) | `wear-pointer`, `wear-pointer-app`, `install-linux.sh`, `icon-64.png` |
 | `wear-pointer-vX-wearos.apk` | `:app:assembleRelease` | the signed Wear OS APK, for people who do not use Google Play |
 | `SHA256SUMS.txt` | | `shasum -a 256` of the files above |
 
@@ -32,7 +32,7 @@ docker run --rm -v "$PWD:/src" -w /src/receiver rust:1-bookworm sh -c \
 
 Then pack `receiver/target/release/wear-pointer`, `receiver/target/release/wear-pointer-app`, `tools/install-linux.sh` and `receiver/crates/wear-pointer/assets/icon-64.png` flat into the `.tar.gz`.
 
-Windows, in PowerShell with the MSVC build tools and rustup installed:
+Windows, in PowerShell with the MSVC build tools and a Rust toolchain on `PATH` (if rustup's home is not the default, set `RUSTUP_HOME` and `CARGO_HOME` and put the toolchain's `bin` folder on `PATH`):
 
 ```powershell
 cd receiver; cargo build --release -p wear-pointer

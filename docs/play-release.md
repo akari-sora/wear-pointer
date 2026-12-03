@@ -29,7 +29,7 @@ export ANDROID_HOME="$HOME/Library/Android/sdk" JAVA_HOME=$(/usr/libexec/java_ho
 1. Upload the bundle with the Play Developer API: `edits.insert`, `edits.bundles.upload`, `edits.tracks.update` on `wear:production` (status `completed`, release notes for `en-US` and `zh-TW`, under 500 characters each), `edits.commit`.
 2. After a rejection, `edits.commit` and `edits.validate` fail with "Changes cannot be sent for review automatically". Commit with `changesNotSentForReview=true`, then open **Publishing overview** in Play Console and press **Send N changes for review**. Read the list of changes first. The button is disabled while Play runs its quick checks.
 3. When nothing is pending from a rejection, the opposite holds: the API refuses `changesNotSentForReview` and sends changes for review itself.
-4. Store listing images cannot be changed through the API with the service account used so far (403 at commit). Upload them in Play Console.
+4. Store listing images and store listing text cannot be changed through the API with the service account used so far (403 at commit or at `edits.validate`; text checked on 2026-12-03). Change them in Play Console.
 
 ## What the Wear OS review checks
 
@@ -57,7 +57,7 @@ Two round emulators cover the sizes the review uses: `wearos_small_round` (192dp
 
 ## Phone and tablet app (`wearos/phone`)
 
-Nothing has been uploaded for it yet.
+0.4.0 (versionCode 1001) was its first upload, on 2026-12-03, in the same edit as the watch's 0.4.0 (versionCode 10). Version codes used so far: watch 3, 4, 6, 7, 8, 9, 10; phone 1001.
 
 | | |
 | --- | --- |

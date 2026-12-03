@@ -419,6 +419,30 @@ class HidMotionEngineTest {
     }
 
     @Test
+    fun newMotionAndEarlyFlushWaitForTheCriticalRetryDeadline() {
+        val scheduler = HidReportScheduler()
+        val up = HidReport(0, 0, 0, 0, buttonEvent = true)
+        val motion = HidReport(0, 4, 0, 0)
+        var attempts = 0
+        val busy: (HidReport) -> Boolean = { attempts++; false }
+        var now = 0L
+        var delay = scheduler.submit(up, now, busy)
+        repeat(HidReportScheduler.MAX_CRITICAL_ATTEMPTS - 1) {
+            now += delay!!
+            delay = scheduler.flushDue(now, busy)
+        }
+        assertEquals(20L, delay)
+        val wire = mutableListOf<HidReport>()
+        val available: (HidReport) -> Boolean = { attempts++; wire.add(it) }
+        assertEquals(10L, scheduler.submit(motion, now + 10, available))
+        assertEquals(5L, scheduler.submit(HidReport(0, 0, 0, 0), now + 15, available))
+        assertEquals(1L, scheduler.flushDue(now + 19, available))
+        assertEquals(HidReportScheduler.MAX_CRITICAL_ATTEMPTS, attempts)
+        assertNull(scheduler.flushDue(now + 20, available))
+        assertEquals(listOf(up, motion), wire)
+    }
+
+    @Test
     fun reportSchedulerDropsAWaitingReleaseOnlyWhenTheLinkIsReset() {
         val scheduler = HidReportScheduler()
         scheduler.submit(HidReport(0x01, 0, 0, 0, buttonEvent = true), nowMs = 0L) { false }

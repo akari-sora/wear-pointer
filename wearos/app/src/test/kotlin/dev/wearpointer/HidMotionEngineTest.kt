@@ -382,4 +382,49 @@ class HidMotionEngineTest {
             wire,
         )
     }
+
+    @Test
+    fun reportSchedulerNeverDropsAButtonReleaseTheStackKeepsRefusing() {
+        val scheduler = HidReportScheduler(minMotionIntervalMs = 7L)
+        val wire = ArrayList<HidReport>()
+        var refusals = 0
+        val busy: (HidReport) -> Boolean = { refusals++; false }
+
+        assertNull(scheduler.submit(HidReport(0x01, 0, 0, 0, buttonEvent = true), nowMs = 0L) { wire.add(it) })
+        // The release is refused far longer than the old 10-try budget (about 30 ms).
+        var delay = scheduler.submit(HidReport(0x00, 0, 0, 0, buttonEvent = true), nowMs = 1L, sender = busy)
+        var now = 1L
+        val delays = ArrayList<Long>()
+        while (refusals < 60) {
+            delays.add(delay!!)
+            now += delay
+            delay = scheduler.flushDue(now, busy)
+        }
+        assertEquals(List(HidReportScheduler.MAX_CRITICAL_ATTEMPTS - 1) { HidReportScheduler.BUSY_RETRY_MS }, delays.take(9))
+        assertTrue(delays.drop(9).all { it == HidReportScheduler.CRITICAL_BACKOFF_MS })
+        // Motion queued meanwhile waits behind the release.
+        assertNotNull(scheduler.submit(HidReport(0x00, 4, 0, 0), nowMs = now, sender = busy))
+        assertEquals(1, wire.size)
+
+        assertNull(scheduler.flushDue(now + 20L) { wire.add(it) })
+        assertEquals(
+            listOf(
+                HidReport(0x01, 0, 0, 0, buttonEvent = true),
+                HidReport(0x00, 0, 0, 0, buttonEvent = true),
+                HidReport(0x00, 4, 0, 0),
+            ),
+            wire,
+        )
+        assertEquals(0, scheduler.takeCounters().rejected)
+    }
+
+    @Test
+    fun reportSchedulerDropsAWaitingReleaseOnlyWhenTheLinkIsReset() {
+        val scheduler = HidReportScheduler()
+        scheduler.submit(HidReport(0x01, 0, 0, 0, buttonEvent = true), nowMs = 0L) { false }
+        scheduler.clear()
+        val wire = ArrayList<HidReport>()
+        assertNull(scheduler.flushDue(1L) { wire.add(it) })
+        assertTrue(wire.isEmpty())
+    }
 }

@@ -643,7 +643,10 @@ class HidMotionEngine(
  *   Bluetooth HID interrupt queue is busy (`sendReport == false`) accumulate losslessly into
  *   `(pendingDx, pendingDy, pendingWheel)`.
  * - Button transitions (`Left`, `Right`, `Drag`) flush any accumulated pre-click motion into a
- *   FIFO queue ahead of the button transition and are never merged or reordered.
+ *   FIFO queue ahead of the button transition and are never merged, reordered or dropped. A
+ *   refused transition is retried every [BUSY_RETRY_MS] for [MAX_CRITICAL_ATTEMPTS] tries, then
+ *   every [CRITICAL_BACKOFF_MS] until the stack takes it or the link is reset ([clear]): losing a
+ *   release would leave the host holding the button.
  */
 class HidReportScheduler(
     private val minMotionIntervalMs: Long = DEFAULT_MIN_MOTION_INTERVAL_MS,
@@ -740,13 +743,7 @@ class HidReportScheduler(
                 }
             } else {
                 criticalAttempts++
-                if (criticalAttempts >= MAX_CRITICAL_ATTEMPTS) {
-                    criticalQueue.removeFirst()
-                    criticalAttempts = 0
-                    rejected++
-                    continue
-                }
-                return BUSY_RETRY_MS
+                return criticalRetryDelay()
             }
         }
 
@@ -811,8 +808,11 @@ class HidReportScheduler(
         motionBusyRetries = 0
     }
 
+    private fun criticalRetryDelay(): Long =
+        if (criticalAttempts < MAX_CRITICAL_ATTEMPTS) BUSY_RETRY_MS else CRITICAL_BACKOFF_MS
+
     private fun scheduleDelay(nowMs: Long): Long? {
-        if (criticalQueue.isNotEmpty()) return BUSY_RETRY_MS
+        if (criticalQueue.isNotEmpty()) return criticalRetryDelay()
         if (!hasPendingMotion) return null
         val elapsed = if (lastMotionSentMs == UNSET_TIME) 0L else nowMs - lastMotionSentMs
         return (minMotionIntervalMs - elapsed).coerceAtLeast(1L)
@@ -821,7 +821,8 @@ class HidReportScheduler(
     companion object {
         const val DEFAULT_MIN_MOTION_INTERVAL_MS: Long = 7L
         const val BUSY_RETRY_MS: Long = 3L
-        private const val MAX_CRITICAL_ATTEMPTS = 10
+        const val CRITICAL_BACKOFF_MS: Long = 20L
+        const val MAX_CRITICAL_ATTEMPTS = 10
         private const val MAX_MOTION_BUSY_RETRIES = 25
         private const val UNSET_TIME = Long.MIN_VALUE
     }

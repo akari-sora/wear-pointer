@@ -18,8 +18,9 @@ FFMPEG=${FFMPEG:-$(command -v ffmpeg || print /opt/homebrew/bin/ffmpeg)}
 FFPROBE=${FFPROBE:-$(command -v ffprobe || print /opt/homebrew/bin/ffprobe)}
 NODE=${NODE:-$(command -v node || print $HOME/.local/bin/node)}
 REMOTION=($NODE $PROMO/node_modules/@remotion/cli/remotion-cli.js)
-# The GIF shows the watch → tablet beat: it starts at frame 93 (title 105 frames minus the 12-frame fade).
-GIF_START=${GIF_START:-3.4}; GIF_SECONDS=${GIF_SECONDS:-8}
+# The GIF shows the watch → tablet beat: it starts at frame 93 (title 105 frames minus the 12-frame fade)
+# and runs long enough to reach the Dark theme switch turning the tablet dark.
+GIF_START=${GIF_START:-3.4}; GIF_SECONDS=${GIF_SECONDS:-10}
 
 CAPTURE=; TEST=0
 for a in "$@"; do

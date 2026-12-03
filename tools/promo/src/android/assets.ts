@@ -39,15 +39,21 @@ export type SceneTiming = { duration: number; marks: Record<string, number> };
 /** Beat times of a captured scene, or null when it was not captured. */
 export const timing = (scene: "a" | "b"): SceneTiming | null => CAPTURE[scene] ?? null;
 
+/** Playback speeds a capture may use, slowest first; the speed tag on screen shows the one picked. */
+const RATES = [1, 1.25, 1.5, 1.75, 2];
+/** The longest a capture's beat may run. */
+export const MAX_CAPTURE_SECONDS = 12.5;
+
 /**
- * Where to start a scene's clips and how fast to play them so the interesting part (from the first
- * glide to the end) fits the beat. Speed-ups are shown on screen.
+ * Where to start a scene's clips, how fast to play them and how long its beat runs, so the interesting
+ * part (from the first glide to the end) is shown whole: the slowest of RATES at which it fits
+ * MAX_CAPTURE_SECONDS, in a beat no shorter than `minSeconds`. Speed-ups are shown on screen.
  */
-export const playback = (scene: "a" | "b", beatSeconds: number): { trimSeconds: number; rate: number } => {
+export const playback = (scene: "a" | "b", minSeconds: number): { trimSeconds: number; rate: number; seconds: number } => {
   const t = timing(scene);
-  if (!t) return { trimSeconds: 0, rate: 1 };
+  if (!t) return { trimSeconds: 0, rate: 1, seconds: minSeconds };
   const start = Math.max(0, (t.marks.glide ?? 0) - 0.4);
   const span = Math.max(1, t.duration - start);
-  const rate = Math.min(2, Math.max(1, span / beatSeconds));
-  return { trimSeconds: start, rate: Math.ceil(rate * 4) / 4 };
+  const rate = RATES.find((r) => span / r <= MAX_CAPTURE_SECONDS) ?? RATES[RATES.length - 1];
+  return { trimSeconds: start, rate, seconds: Math.min(MAX_CAPTURE_SECONDS, Math.max(minSeconds, span / rate)) };
 };

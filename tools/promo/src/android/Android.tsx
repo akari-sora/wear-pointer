@@ -3,15 +3,20 @@ import { AbsoluteFill } from "remotion";
 import { TransitionSeries, linearTiming } from "@remotion/transitions";
 import { fade } from "@remotion/transitions/fade";
 import { GLOBAL_CSS } from "../launch/components";
+import { playback } from "./assets";
 import { Closing, PhoneTablet, SceneProps, Title, WatchTablet } from "./scenes";
 
 export const ANDROID_FPS = 30;
 const XF = 12;
+/** A capture beat is at least this long (the cards need it), longer when its footage needs it. */
+const MIN_CAPTURE_FRAMES = 285;
+const captureFrames = (scene: "a" | "b") =>
+  Math.ceil(playback(scene, MIN_CAPTURE_FRAMES / ANDROID_FPS).seconds * ANDROID_FPS);
 
 const BEATS: { id: string; frames: number; C: React.FC<SceneProps & { seconds: number }> }[] = [
   { id: "title", frames: 105, C: Title },
-  { id: "watch", frames: 285, C: WatchTablet },
-  { id: "phone", frames: 285, C: PhoneTablet },
+  { id: "watch", frames: captureFrames("a"), C: WatchTablet },
+  { id: "phone", frames: captureFrames("b"), C: PhoneTablet },
   { id: "closing", frames: 120, C: Closing },
 ];
 

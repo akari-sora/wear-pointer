@@ -57,7 +57,8 @@ const encode = (src, dst, start, duration, scale) => {
     [
       "-y", "-loglevel", "error",
       "-ss", start.toFixed(3), "-i", src, "-t", duration.toFixed(3),
-      "-an", "-vf", `fps=30,scale=${scale}:flags=lanczos`,
+      // In-guest recordings stop at the last screen change: hold the last frame so every clip runs to its end.
+      "-an", "-vf", `tpad=stop_mode=clone:stop_duration=4,fps=30,scale=${scale}:flags=lanczos`,
       "-c:v", "libx264", "-preset", "slow", "-crf", "24", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
       dst,
     ],

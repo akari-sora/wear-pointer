@@ -12,7 +12,7 @@ fi
 
 BIN_SRC="$1"
 OUT_DIR="$2"
-VERSION="${3:-0.3.1}"
+VERSION="${3:-0.4.0}"
 SIGN_ID="${4:--}"
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

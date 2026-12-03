@@ -1,5 +1,9 @@
 package dev.wearpointer.phone.input
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
 /**
  * One owner for the left mouse button.
  *
@@ -20,9 +24,28 @@ class LeftButton(private val sink: Sink) {
 
     enum class Source { PAD, VOLUME_KEY, ACCESSIBILITY }
 
+    private val holderState = MutableStateFlow<Source?>(null)
+
+    /**
+     * The source holding the button down, or null when it is up. Observable, so a
+     * screen that comes back (Settings and back, a rotation) shows and releases a
+     * hold that started before it was created.
+     */
+    val holderFlow: StateFlow<Source?> = holderState.asStateFlow()
+
     /** The source holding the button down, or null when it is up. */
-    var holder: Source? = null
-        private set
+    var holder: Source?
+        get() = holderState.value
+        private set(value) {
+            holderState.value = value
+        }
+
+    /**
+     * The accessibility hold action: releases the button if [source] holds it,
+     * otherwise presses it for [source]. False when another source holds it.
+     */
+    fun toggle(source: Source, nowNs: Long): Boolean =
+        if (holder == source) release(source, nowNs) else press(source, nowNs)
 
     /** A left click. Refused (false) while any source holds the button. */
     fun click(downNs: Long): Boolean {

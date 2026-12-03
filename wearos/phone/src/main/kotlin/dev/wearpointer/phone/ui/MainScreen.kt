@@ -51,10 +51,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.wearpointer.PointerRuntime
 import dev.wearpointer.phone.R
 import dev.wearpointer.phone.input.AimEdge
+import dev.wearpointer.phone.input.PadRules
 import dev.wearpointer.phone.input.PhoneStatus
 import dev.wearpointer.phone.input.ScreenEdge
 
@@ -82,6 +86,7 @@ internal fun MainScreen(
         ) {
             val wide = maxWidth > maxHeight && maxWidth >= 560.dp
             val stopped = ui.status == "Stopped"
+            val viewport = maxHeight
             if (wide) {
                 // Landscape: status and mode on the left, the pad with its buttons on the right,
                 // so a short window (a phone on its side, large fonts) keeps every control in view.
@@ -97,27 +102,83 @@ internal fun MainScreen(
                         Spacer(Modifier.height(10.dp))
                         PowerButton(stopped, onStop, onStart, Modifier.fillMaxWidth())
                     }
-                    Column(modifier = Modifier.weight(0.56f).fillMaxHeight()) {
-                        PadAndStrip(ui = ui, modifier = Modifier.weight(1f).fillMaxWidth())
-                        Spacer(Modifier.height(10.dp))
-                        Dock(ui = ui)
-                    }
+                    PadStack(
+                        viewport = viewport,
+                        modifier = Modifier.weight(0.56f).fillMaxHeight(),
+                        top = {},
+                        pad = { PadAndStrip(ui = ui, modifier = Modifier.fillMaxSize()) },
+                        bottom = {
+                            Column {
+                                Spacer(Modifier.height(10.dp))
+                                Dock(ui = ui)
+                            }
+                        },
+                    )
                 }
             } else {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    Header(ui, aiming, edge, onOpenSettings)
-                    Spacer(Modifier.height(10.dp))
-                    PadAndStrip(ui = ui, modifier = Modifier.weight(1f).fillMaxWidth().heightIn(min = 160.dp))
-                    Spacer(Modifier.height(10.dp))
-                    Dock(ui = ui)
-                    Spacer(Modifier.height(8.dp))
-                    PowerButton(stopped, onStop, onStart, Modifier.fillMaxWidth())
-                }
+                PadStack(
+                    viewport = viewport,
+                    modifier = Modifier.fillMaxSize(),
+                    top = {
+                        Column {
+                            Header(ui, aiming, edge, onOpenSettings)
+                            Spacer(Modifier.height(10.dp))
+                        }
+                    },
+                    pad = { PadAndStrip(ui = ui, modifier = Modifier.fillMaxSize()) },
+                    bottom = {
+                        Column {
+                            Spacer(Modifier.height(10.dp))
+                            Dock(ui = ui)
+                            Spacer(Modifier.height(8.dp))
+                            PowerButton(stopped, onStop, onStart, Modifier.fillMaxWidth())
+                        }
+                    },
+                )
             }
         }
         if (aiming) AimEdgeMarker(edge = edge, modifier = Modifier.fillMaxSize())
     }
 }
+
+/**
+ * [top], the pad and [bottom] stacked. The pad takes the height the other two
+ * leave in [viewport], but never less than [MinPadHeight]: in a short window (a
+ * small resizable window, a phone on its side with large fonts) the stack
+ * scrolls instead of squeezing the pad and the scroll strip to nothing. The pad
+ * consumes its own touches, so the stack scrolls from the header and buttons.
+ */
+@Composable
+private fun PadStack(
+    viewport: Dp,
+    modifier: Modifier,
+    top: @Composable () -> Unit,
+    pad: @Composable () -> Unit,
+    bottom: @Composable () -> Unit,
+) {
+    Layout(
+        contents = listOf(top, pad, bottom),
+        modifier = modifier.verticalScroll(rememberScrollState()),
+    ) { (topParts, padParts, bottomParts), constraints ->
+        val width = constraints.maxWidth
+        val free = Constraints(minWidth = width, maxWidth = width)
+        val topPlaced = topParts.map { it.measure(free) }
+        val bottomPlaced = bottomParts.map { it.measure(free) }
+        val fixed = topPlaced.sumOf { it.height } + bottomPlaced.sumOf { it.height }
+        val padHeight = PadRules.padHeight(viewport.roundToPx(), fixed, MinPadHeight.roundToPx())
+        val padPlaced = padParts.map { it.measure(Constraints.fixed(width, padHeight)) }
+        layout(width, fixed + padHeight) {
+            var y = 0
+            (topPlaced + padPlaced + bottomPlaced).forEach {
+                it.placeRelative(0, y)
+                y += it.height
+            }
+        }
+    }
+}
+
+/** The smallest pad (and scroll strip) the main screen keeps before it scrolls instead. */
+private val MinPadHeight = 168.dp
 
 /** Title, status, pointing mode and, in LASER and AIR, which edge aims. */
 @Composable

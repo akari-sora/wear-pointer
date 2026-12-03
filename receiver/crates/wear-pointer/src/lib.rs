@@ -5,9 +5,13 @@
 //! free to host the native Menu Bar / System Tray event loop when enabled.
 
 pub mod autostart;
+pub mod inject;
+pub mod scan_hint;
 pub mod tray;
 
 use anyhow::{Context, Result};
+use inject::{Health, InjectGuard, Recovery};
+use scan_hint::{scan_hint_log_line, ScanHint};
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -256,7 +260,15 @@ fn run_engine(
         })
         .context("spawn bluetooth thread")?;
 
-    let mut backend = open_backend(args.backend, args.config.screen, args.screen_explicit)?;
+    let backend_kind = args.backend;
+    let backend_screen = args.config.screen;
+    let screen_explicit = args.screen_explicit;
+    let mut backend = open_backend(backend_kind, backend_screen, screen_explicit)?;
+    // A failed injection is logged and dropped instead of ending the engine
+    // (and with it the tray app); see inject.rs.
+    let mut guard = InjectGuard::new(recovery_for(backend_kind));
+    let mut fatal: Option<anyhow::Error> = None;
+    let mut log_line = |line: String| logger.line(line);
     let mut session = PointerSession::new(args.config);
     session.set_layout(backend.layout());
     if let Some(pos) = backend.cursor_position() {
@@ -274,11 +286,12 @@ fn run_engine(
     let mut connected_peer_label: Option<String> = None;
     let mut latest_rx_hz = 0.0f64;
     let mut last_tray_push_s = f64::NEG_INFINITY;
+    let mut scan_hint = ScanHint::default();
 
     let pairing_note = if args.device.is_some() {
         "Device filter active."
     } else {
-        "No --device filter set (accepts first matching watch)."
+        "No --device filter set (accepts the first watch or phone found)."
     };
     logger.line(format!(
         "wear-pointer: cursor loop at {CURSOR_HZ} Hz ({} DPI, reach ±{:.1}°, {} mode{}, display={}: {}). {} {pairing_note}",
@@ -288,7 +301,7 @@ fn run_engine(
         if session.mode_override().is_some() {
             ", forced by desktop"
         } else {
-            "; the watch can switch it"
+            "; the watch or phone can switch it"
         },
         session.display_target().short_label(session.layout()),
         session.layout().summary(),
@@ -309,7 +322,7 @@ fn run_engine(
                             if let Some(trace) = trace.as_mut() {
                                 trace.action(now, &action);
                             }
-                            apply(&mut *backend, action)?;
+                            guard.apply(&mut *backend, action, now, &mut log_line);
                         }
                         logger.line(format!(
                             "wear-pointer: pointer {}",
@@ -330,7 +343,7 @@ fn run_engine(
                                 mode_blurb(m)
                             ),
                             None => format!(
-                                "wear-pointer: mode override cleared -> following watch ({})",
+                                "wear-pointer: mode override cleared -> following the watch/phone ({})",
                                 session.effective_mode().label()
                             ),
                         });
@@ -343,7 +356,7 @@ fn run_engine(
                                 format!("wear-pointer: DPI override -> {d} DPI (desktop tray)")
                             }
                             None => format!(
-                                "wear-pointer: DPI override cleared -> following watch ({} DPI)",
+                                "wear-pointer: DPI override cleared -> following the watch/phone ({} DPI)",
                                 session.effective_dpi()
                             ),
                         });
@@ -355,7 +368,7 @@ fn run_engine(
                             if let Some(trace) = trace.as_mut() {
                                 trace.action(now, &action);
                             }
-                            apply(&mut *backend, action)?;
+                            guard.apply(&mut *backend, action, now, &mut log_line);
                         }
                         logger.line(format!(
                             "wear-pointer: target display -> {label} (desktop tray)"
@@ -367,7 +380,7 @@ fn run_engine(
                             if let Some(trace) = trace.as_mut() {
                                 trace.action(now, &action);
                             }
-                            apply(&mut *backend, action)?;
+                            guard.apply(&mut *backend, action, now, &mut log_line);
                         }
                         logger.line("wear-pointer: laser re-centered from desktop tray");
                     }
@@ -399,7 +412,17 @@ fn run_engine(
                 trace.event(start.elapsed().as_secs_f64(), &event);
             }
             let actions = match event {
+                LinkEvent::Scanning => {
+                    scan_hint.scanning(start.elapsed().as_secs_f64());
+                    Vec::new()
+                }
+                LinkEvent::Found { .. } => {
+                    scan_hint.found();
+                    last_tray_push_s = f64::NEG_INFINITY;
+                    Vec::new()
+                }
                 LinkEvent::Connected { epoch, device } => {
+                    scan_hint.found();
                     link_epoch = epoch;
                     connected_peer_label = Some(device.clone());
                     last_tray_push_s = f64::NEG_INFINITY;
@@ -433,10 +456,11 @@ fn run_engine(
                 }
             };
             for action in actions {
+                let t = start.elapsed().as_secs_f64();
                 if let Some(trace) = trace.as_mut() {
-                    trace.action(start.elapsed().as_secs_f64(), &action);
+                    trace.action(t, &action);
                 }
-                apply(&mut *backend, action)?;
+                guard.apply(&mut *backend, action, t, &mut log_line);
             }
             let cur_dpi = session.effective_dpi();
             if cur_dpi != last_logged_dpi {
@@ -467,7 +491,7 @@ fn run_engine(
             {
                 if remote != forced && remote != last_remote_note.unwrap_or(forced) {
                     logger.line(format!(
-                        "wear-pointer: watch asked for {} mode; staying in {} (desktop override)",
+                        "wear-pointer: the watch/phone asked for {} mode; staying in {} (desktop override)",
                         remote.label(),
                         forced.label()
                     ));
@@ -483,9 +507,10 @@ fn run_engine(
                     if let Some(trace) = trace.as_mut() {
                         trace.action(now, &action);
                     }
-                    apply(&mut *backend, action)?;
+                    guard.apply(&mut *backend, action, now, &mut log_line);
                 }
             }
+            guard.release_pending_now(&mut *backend, start.elapsed().as_secs_f64(), &mut log_line);
             if let Some(trace) = trace.as_mut() {
                 trace.flush_now();
             }
@@ -508,7 +533,32 @@ fn run_engine(
             if let Some(trace) = trace.as_mut() {
                 trace.action(now, &action);
             }
-            apply(&mut *backend, action)?;
+            guard.apply(&mut *backend, action, now, &mut log_line);
+        }
+        match guard.poll(&mut *backend, now, &mut log_line) {
+            Health::Fine => {}
+            Health::ReopenDue => {
+                match open_backend(backend_kind, backend_screen, screen_explicit) {
+                    Ok(fresh) => {
+                        backend = fresh;
+                        session.set_layout(backend.layout());
+                        if let Some(pos) = backend.cursor_position() {
+                            session.sync_external_cursor(pos, now);
+                        }
+                        guard.reopened(now, &mut log_line);
+                        last_tray_push_s = f64::NEG_INFINITY;
+                    }
+                    Err(err) => guard.reopen_failed(&err, &mut log_line),
+                }
+            }
+            Health::GiveUp => {
+                if fatal.is_none() {
+                    let msg = guard.give_up_message();
+                    logger.line(format!("wear-pointer: {msg}; exiting"));
+                    fatal = Some(anyhow::anyhow!(msg));
+                    cursor_stop.store(true, Ordering::Release);
+                }
+            }
         }
         if let Some(trace) = trace.as_mut() {
             trace.flush_if_due(now);
@@ -549,6 +599,11 @@ fn run_engine(
             }
         }
 
+        if scan_hint.take_log(now) {
+            logger.line(scan_hint_log_line(args.device.as_deref()));
+            last_tray_push_s = f64::NEG_INFINITY;
+        }
+
         if let Some((ref bridge, _)) = tray_io {
             if now - last_tray_push_s >= 0.25 {
                 last_tray_push_s = now;
@@ -572,6 +627,7 @@ fn run_engine(
                     active_display_idx: session.active_display_index(),
                     rx_hz: latest_rx_hz,
                     accessibility_ok: true,
+                    scan_hint: link_epoch == 0 && scan_hint.active(now),
                 });
             }
         }
@@ -584,11 +640,14 @@ fn run_engine(
             next = now_instant;
         }
     }
-    match bt_thread.join() {
-        Ok(res) => res?,
-        Err(_) => anyhow::bail!("bluetooth worker thread panicked"),
+    let bt_res = match bt_thread.join() {
+        Ok(res) => res,
+        Err(_) => Err(anyhow::anyhow!("bluetooth worker thread panicked")),
+    };
+    if let Some(err) = fatal {
+        return Err(err);
     }
-    Ok(())
+    bt_res
 }
 
 async fn wait_for_termination_signal() {
@@ -637,6 +696,8 @@ impl Trace {
 
     fn event(&mut self, t: f64, event: &LinkEvent) {
         let line = match event {
+            LinkEvent::Scanning => format!("{t:.6} scanning"),
+            LinkEvent::Found { device } => format!("{t:.6} found {device}"),
             LinkEvent::Connected { epoch, device } => format!("{t:.6} connected {epoch} {device}"),
             LinkEvent::Disconnected { epoch, reason } => {
                 format!("{t:.6} disconnected {epoch} {reason}")
@@ -704,11 +765,14 @@ fn mode_blurb(mode: ControlMode) -> &'static str {
     }
 }
 
-fn apply(backend: &mut dyn PointerBackend, action: CursorAction) -> Result<()> {
-    match action {
-        CursorAction::Move { x, y } => backend.motion_absolute(x, y),
-        CursorAction::Button { button, down } => backend.button(button, down),
-        CursorAction::Scroll { delta_px } => backend.scroll(delta_px),
+/// How the engine treats a backend that keeps failing (see inject.rs).
+/// Hyprland and uinput own a Wayland connection or a device that can be gone
+/// for good, so they are reopened. On macOS and Windows the cause lives in the
+/// OS (lock screen, UAC, permissions) and a new backend would change nothing.
+fn recovery_for(kind: BackendKind) -> Recovery {
+    match kind {
+        BackendKind::Hyprland | BackendKind::Uinput => Recovery::Reopen,
+        BackendKind::Macos | BackendKind::Windows | BackendKind::Log => Recovery::Wait,
     }
 }
 
@@ -982,6 +1046,16 @@ fn parse_trace_link_event(line: &str) -> Result<Option<(f64, LinkEvent)>> {
         .parse()
         .with_context(|| format!("invalid trace timestamp {ts_str:?}"))?;
     match kind {
+        "scanning" => Ok(Some((ts, LinkEvent::Scanning))),
+        "found" => {
+            // Device labels contain spaces ("SM-L310 (hci0/dev_…)"): keep the rest of the line.
+            let device = trimmed
+                .splitn(3, ' ')
+                .nth(2)
+                .unwrap_or("device")
+                .to_string();
+            Ok(Some((ts, LinkEvent::Found { device })))
+        }
         "connected" => {
             let epoch: u64 = parts
                 .next()
@@ -1147,6 +1221,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_connection_backends_are_reopened() {
+        assert_eq!(recovery_for(BackendKind::Hyprland), Recovery::Reopen);
+        assert_eq!(recovery_for(BackendKind::Uinput), Recovery::Reopen);
+        assert_eq!(recovery_for(BackendKind::Windows), Recovery::Wait);
+        assert_eq!(recovery_for(BackendKind::Macos), Recovery::Wait);
+        assert_eq!(recovery_for(BackendKind::Log), Recovery::Wait);
+    }
+
+    #[test]
     fn parses_trace_connected_rx_and_ignores_actions() {
         assert!(parse_trace_link_event("# start_unix 1794705977.698")
             .unwrap()
@@ -1172,5 +1255,24 @@ mod tests {
             }
             _ => panic!("expected packet"),
         }
+    }
+
+    #[test]
+    fn parses_trace_scanning_and_found_lines() {
+        let (t, ev) = parse_trace_link_event("0.512000 scanning")
+            .unwrap()
+            .unwrap();
+        assert!((t - 0.512).abs() < 1e-9);
+        assert_eq!(ev, LinkEvent::Scanning);
+
+        let (_, found) = parse_trace_link_event("3.000000 found Pixel 9 (hci0/dev_AA_BB)")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            found,
+            LinkEvent::Found {
+                device: "Pixel 9 (hci0/dev_AA_BB)".into()
+            }
+        );
     }
 }

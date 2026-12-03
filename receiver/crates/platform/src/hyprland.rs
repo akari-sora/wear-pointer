@@ -186,8 +186,11 @@ impl PointerBackend for HyprlandBackend {
     fn scroll(&mut self, delta_px: i32) -> Result<()> {
         let time = self.stamp();
         self.pointer.axis_source(AxisSource::Wheel);
-        self.pointer
-            .axis(time, Axis::VerticalScroll, f64::from(delta_px));
+        self.pointer.axis(
+            time,
+            Axis::VerticalScroll,
+            crate::wheel::wayland_vertical_axis(delta_px),
+        );
         self.pointer.frame();
         self.flush()
     }

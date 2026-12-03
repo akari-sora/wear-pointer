@@ -59,19 +59,28 @@ impl UinputBackend {
     fn emit(&mut self, events: &[InputEvent]) -> Result<()> {
         self.device.emit(events).context("uinput emit")
     }
+
+    /// An empty frame for a move that changes nothing. It still reaches the
+    /// device, so a removed device fails here instead of looking alive: clicks
+    /// start with such a move, and `InjectGuard` counts a successful call as
+    /// proof the backend works. The kernel drops a lone `SYN_REPORT`, so
+    /// clients see nothing.
+    fn sync_only(&mut self) -> Result<()> {
+        self.emit(&[InputEvent::new(EventType::SYNCHRONIZATION, 0, 0)])
+    }
 }
 
 impl PointerBackend for UinputBackend {
     fn motion_absolute(&mut self, x: f64, y: f64) -> Result<()> {
         let Some((prev_x, prev_y)) = self.last else {
             self.last = Some((x, y));
-            return Ok(());
+            return self.sync_only();
         };
         let dx = crate::residual::take_steps(&mut self.pending_x, x - prev_x);
         let dy = crate::residual::take_steps(&mut self.pending_y, y - prev_y);
         self.last = Some((x, y));
         if dx == 0 && dy == 0 {
-            return Ok(());
+            return self.sync_only();
         }
         let mut events = Vec::with_capacity(3);
         if dx != 0 {
@@ -107,8 +116,10 @@ impl PointerBackend for UinputBackend {
     fn scroll(&mut self, delta_px: i32) -> Result<()> {
         // REL_WHEEL is in detent steps. About 30 px is one step; the remainder
         // stays so a stream of smaller deltas still scrolls.
-        let steps =
-            crate::residual::take_steps(&mut self.pending_scroll, f64::from(delta_px) / 30.0);
+        let steps = crate::residual::take_steps(
+            &mut self.pending_scroll,
+            crate::wheel::uinput_wheel_detents(delta_px),
+        );
         if steps == 0 {
             return Ok(());
         }

@@ -78,7 +78,11 @@ class MainActivity : ComponentActivity() {
                 onExit = { finish() },
             )
         }
-        if (hasBlePermissions()) {
+        // Start on a fresh launch. A recreation (rotation, a font, locale or display
+        // size change) or a restore after the system killed the process starts it
+        // only if the user had not stopped it, in this process or before it died.
+        val restored = savedInstanceState != null
+        if (AutoStart.shouldStart(restored, PointerRuntime.stoppedByUser(this)) && hasBlePermissions()) {
             startPointer()
             // Bluetooth was granted earlier (for example before an update), so the
             // combined request never ran. Without notifications the system hides
@@ -101,6 +105,7 @@ class MainActivity : ComponentActivity() {
             permissionsBlocked = false
             startPointer()
         }
+        if (hasBlePermissions()) PointerRuntime.onActivityResume()
     }
 
     private fun requestBlePermissions() {

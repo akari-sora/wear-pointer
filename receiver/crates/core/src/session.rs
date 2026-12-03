@@ -784,6 +784,9 @@ impl PointerSession {
     }
 
     fn click(&mut self, button: Button, watch_us: u32, local_s: f64) -> Vec<CursorAction> {
+        if button == Button::Left && self.dragging {
+            return self.force_release_drag();
+        }
         let point = self.press_point(watch_us);
         self.follower.snap(point);
         self.pin_relative(point);
@@ -802,40 +805,24 @@ impl PointerSession {
     }
 
     fn drag(&mut self, down: bool, watch_us: u32, local_s: f64) -> Vec<CursorAction> {
+        if down == self.dragging {
+            return Vec::new();
+        }
         let point = self.press_point(watch_us);
         self.follower.snap(point);
         self.pin_relative(point);
         self.remember(local_s, point);
-        if down {
-            if self.dragging {
-                return Vec::new();
-            }
-            self.dragging = true;
-            vec![
-                CursorAction::Move {
-                    x: point.0,
-                    y: point.1,
-                },
-                CursorAction::Button {
-                    button: Button::Left,
-                    down: true,
-                },
-            ]
-        } else if self.dragging {
-            self.dragging = false;
-            vec![
-                CursorAction::Move {
-                    x: point.0,
-                    y: point.1,
-                },
-                CursorAction::Button {
-                    button: Button::Left,
-                    down: false,
-                },
-            ]
-        } else {
-            Vec::new()
-        }
+        self.dragging = down;
+        vec![
+            CursorAction::Move {
+                x: point.0,
+                y: point.1,
+            },
+            CursorAction::Button {
+                button: Button::Left,
+                down,
+            },
+        ]
     }
 
     /// In a relative mode the virtual cursor must also move to the rewound
@@ -972,7 +959,8 @@ mod tests {
     #[cfg(test)]
     use crate::packet::{
         encode, header, Packet, KIND_AIM, KIND_CENTER, KIND_DRAG, KIND_LEFT_CLICK, KIND_MODE,
-        KIND_PAUSE, KIND_SCROLL, KIND_SENSITIVITY, KIND_TOUCH, MODE_AIR, MODE_TOUCH,
+        KIND_PAUSE, KIND_RIGHT_CLICK, KIND_SCROLL, KIND_SENSITIVITY, KIND_TOUCH, MODE_AIR,
+        MODE_TOUCH,
     };
 
     fn session() -> PointerSession {
@@ -989,6 +977,13 @@ mod tests {
             header: header(KIND_AIM, seq, us),
             left_cdeg: left,
             up_cdeg: up,
+        })
+    }
+
+    fn drag(seq: u16, us: u32, down: bool) -> Vec<u8> {
+        encode(&Packet::Drag {
+            header: header(KIND_DRAG, seq, us),
+            down,
         })
     }
 
@@ -1127,6 +1122,56 @@ mod tests {
             (later - 8.050).abs() < 1e-3,
             "aim after a historical drag lost the anchor: {later:.6}"
         );
+    }
+
+    #[test]
+    fn redundant_drag_edges_do_not_rewind_the_cursor_or_history() {
+        let mut s = session();
+        s.set_mode_override(Some(ControlMode::Air));
+        s.sync_external_cursor((100.0, 100.0), 0.0);
+        s.push_packet(&aim(1, 0, 0, 0), 0.0);
+        s.push_packet(&drag(2, 0, true), 0.01);
+        s.push_packet(&aim(3, 20_000, 100, 0), 0.02);
+        s.tick(0.025);
+        assert_ne!(
+            s.follower.shown,
+            Some(s.press_point(0)),
+            "fixture must have moved"
+        );
+        let cursor = |s: &PointerSession| (s.follower.shown, s.target, s.pos, s.history.clone());
+        let before = cursor(&s);
+
+        assert!(s.push_packet(&drag(4, 0, true), 0.03).is_empty());
+        assert_eq!(cursor(&s), before);
+        assert_eq!(
+            s.tick(0.33).0,
+            [CursorAction::Button {
+                button: Button::Left,
+                down: false
+            }]
+        );
+        assert!(s.push_packet(&drag(5, 0, false), 0.34).is_empty());
+        assert_eq!(cursor(&s), before);
+    }
+
+    #[test]
+    fn left_click_releases_a_drag_once_and_right_click_keeps_it_held() {
+        let mut s = session();
+        s.push_packet(&aim(1, 0, 0, 0), 0.0);
+        s.push_packet(&drag(2, 0, true), 0.01);
+        let right = encode(&Packet::RightClick {
+            header: header(KIND_RIGHT_CLICK, 3, 0),
+        });
+        let button = |button, down| CursorAction::Button { button, down };
+        assert!(s
+            .push_packet(&right, 0.02)
+            .ends_with(&[button(Button::Right, true), button(Button::Right, false)]));
+        let left = encode(&Packet::LeftClick {
+            header: header(KIND_LEFT_CLICK, 4, 0),
+        });
+        assert_eq!(s.push_packet(&left, 0.03), [button(Button::Left, false)]);
+        assert!(s.push_packet(&drag(5, 0, false), 0.04).is_empty());
+        assert!(s.tick(0.31).0.is_empty());
     }
 
     #[test]

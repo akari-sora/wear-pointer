@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="notif_channel">指標</string>
+    <string name="notif_text">指標執行中</string>
+    <string name="notif_stop">停止</string>
+
+    <string name="settings">設定</string>
+    <string name="mode_laser">雷射</string>
+    <string name="mode_air">空中</string>
+    <string name="mode_touch">觸控板</string>
+    <string name="mode_desc">指標模式：%1$s</string>
+    <string name="link_ble">BLE APP</string>
+    <string name="link_hid">BT HID</string>
+    <string name="link_alt">ALT</string>
+    <string name="status_detail">%1$s · %2$d DPI · %3$d Hz</string>
+    <string name="aim_hint">用%1$s緣瞄準。像遙控器一樣拿著，螢幕朝上。</string>
+    <string name="edge_top">上</string>
+    <string name="edge_left">左</string>
+    <string name="edge_bottom">下</string>
+    <string name="edge_right">右</string>
+
+    <string name="pad_offline">離線</string>
+    <string name="pad_drag">拖曳中</string>
+    <string name="pad_paused">已暫停</string>
+    <string name="pad_standby">待命</string>
+    <string name="pad_slide">滑動</string>
+    <string name="pad_tap">點按</string>
+    <string name="hint_start">點下方的「開始」</string>
+    <string name="hint_drag_touch">滑動來拖曳</string>
+    <string name="hint_drag_release">放開即放下</string>
+    <string name="hint_drag_a11y">已按住。再用同一個動作放開。</string>
+    <string name="hint_paused_laser">暫停時仍持續追蹤</string>
+    <string name="hint_paused_clutch">離合中：游標停住不動</string>
+    <string name="hint_wait_ble">在電腦上打開 Wear Pointer 應用程式</string>
+    <string name="hint_wait_hid">在電腦的藍牙設定裡配對這支手機</string>
+    <string name="hint_wait_alt">電腦端程式尚未支援 ALT</string>
+    <string name="hint_touch">點按＝點擊 · 長按＝拖曳 · 雙指＝右鍵</string>
+    <string name="hint_pointer">點按＝點擊 · 長按＝拖曳 · 雙指＝右鍵</string>
+    <string name="pad_desc_touch">觸控板：滑動移動游標，點按為點擊，長按為拖曳，雙指點按為右鍵</string>
+    <string name="pad_desc_click">點擊板：點按為左鍵，長按為拖曳，雙指點按為右鍵</string>
+    <string name="scroll_desc">捲動條：上下滑動來捲動</string>
+    <string name="a11y_left_click">左鍵點擊</string>
+    <string name="a11y_drag_hold">按住左鍵（拖曳）</string>
+    <string name="a11y_drag_release">放開左鍵</string>
+    <string name="a11y_scroll_up">向上捲動</string>
+    <string name="a11y_scroll_down">向下捲動</string>
+
+    <string name="btn_right">右鍵</string>
+    <string name="btn_center">置中</string>
+    <string name="btn_pause">暫停</string>
+    <string name="btn_resume">繼續</string>
+    <string name="btn_start">開始</string>
+    <string name="btn_stop">停止</string>
+
+    <string name="st_stopped">已停止</string>
+    <string name="st_sensor_gap">感測器曾中斷，已重新置中。游標若偏掉請按「置中」。</string>
+    <string name="st_paused">已暫停</string>
+    <string name="st_connected">已連線</string>
+    <string name="st_link_dropped">連線中斷：%1$s</string>
+    <string name="st_link_dropped_plain">連線中斷</string>
+    <string name="st_discoverable">可被搜尋 2 分鐘，請從電腦配對。</string>
+    <string name="st_bt_off">藍牙已關閉</string>
+    <string name="st_pair_settings">在電腦的藍牙設定裡配對這支手機</string>
+    <string name="st_hid_ready">已準備好當藍牙滑鼠，請從電腦配對。</string>
+    <string name="st_hid_unsupported">這支手機無法當藍牙滑鼠，請改用 BLE APP。</string>
+    <string name="st_advertising">等待電腦上的 Wear Pointer 應用程式</string>
+    <string name="st_waiting">等待連線</string>
+    <string name="st_scanning">正在尋找電腦</string>
+    <string name="st_connecting">連線中…</string>
+    <string name="st_starting">啟動中…</string>
+    <string name="st_permission">需要藍牙權限</string>
+    <string name="st_sensor_missing">這台裝置沒有陀螺儀或重力感測器</string>
+    <string name="st_cannot_advertise">這支手機無法廣播藍牙 LE，請改用 BT HID。</string>
+
+    <string name="notice_bt_title">需要藍牙</string>
+    <string name="notice_bt_body">Wear Pointer 透過藍牙和電腦連線。請允許「鄰近裝置」權限。</string>
+    <string name="notice_bt_blocked_body">藍牙權限被拒絕了。請到應用程式權限裡開啟「鄰近裝置」。</string>
+    <string name="notice_bt_allow">允許藍牙</string>
+    <string name="notice_bt_open">開啟設定</string>
+    <string name="notice_peripheral_title">無法使用 BLE APP</string>
+    <string name="notice_peripheral_body">這支手機無法廣播藍牙 LE，而 BLE APP 需要它。BT HID 會把手機配對成一般的藍牙滑鼠。</string>
+    <string name="notice_peripheral_action">改用 BT HID</string>
+
+    <string name="back">返回</string>
+    <string name="sec_link">連線方式</string>
+    <string name="link_ble_title">BLE APP（電腦常駐程式）</string>
+    <string name="link_ble_desc">最快。搭配 macOS、Windows、Linux 的 Wear Pointer 應用程式使用。</string>
+    <string name="link_hid_title">BT HID（免安裝）</string>
+    <string name="link_hid_desc">一般的藍牙滑鼠，可用於電腦、平板和電視，不必安裝任何東西。</string>
+    <string name="link_alt_title">ALT（由電腦廣播）</string>
+    <string name="link_alt_desc">尚未支援：電腦端程式還不能廣播，這個連線方式不會連上。請改選 BLE APP 或 BT HID。</string>
+    <string name="pair_button">開放配對搜尋</string>
+    <string name="pair_note">接著在電腦的藍牙設定裡配對這支手機。</string>
+    <string name="pair_note_connected">會先放開目前連線的電腦，再讓這支手機開放搜尋 2 分鐘。接著在新電腦的藍牙設定裡配對它。</string>
+    <string name="sec_sensitivity">靈敏度</string>
+    <string name="dpi_value">%1$d DPI</string>
+    <string name="dpi_reach">雷射可及範圍 ±%1$s°</string>
+    <string name="dpi_reset">重設為 %1$d</string>
+    <string name="sec_buttons">按鍵</string>
+    <string name="volume_keys_title">音量鍵當滑鼠按鍵</string>
+    <string name="volume_keys_desc">音量加為點擊（長按拖曳），音量減為右鍵。只在連線中且本應用程式在前景時有效。</string>
+    <string name="sec_telemetry">遙測</string>
+    <string name="telemetry_rates">感測器 %1$d Hz · 送出 %2$d/秒 · 丟棄 %3$d/秒</string>
+    <string name="telemetry_aim">瞄準 左 %1$s° · 上 %2$s°</string>
+    <string name="sec_about">關於</string>
+    <string name="privacy">隱私權政策</string>
+    <string name="version">版本 %1$s</string>
+    <string name="sec_pointer">指標</string>
+    <string name="close_app">關閉應用程式</string>
+    <string name="close_app_desc">指標會繼續執行。可在這裡或通知中停止。</string>
+
+    <string name="privacy_1">不收集、不儲存、不分享任何個人資料。</string>
+    <string name="privacy_2">動作感測器與藍牙資料只在本地傳到你的電腦游標。</string>
+    <string name="privacy_3">沒有網路權限、沒有分析工具、沒有廣告。</string>
+    <string name="privacy_full">完整政策</string>
+</resources>

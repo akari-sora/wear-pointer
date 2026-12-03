@@ -12,7 +12,7 @@ fi
 
 BIN_SRC="$1"
 OUT_DIR="$2"
-VERSION="${3:-0.3.1}"
+VERSION="${3:-0.4.0}"
 SIGN_ID="${4:--}"
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -52,7 +52,7 @@ cat > "$APP_DIR/Contents/Info.plist" <<EOF
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSBluetoothAlwaysUsageDescription</key>
-    <string>WearPointer connects to your Wear OS spatial pointer watch over Bluetooth LE.</string>
+    <string>WearPointer connects to the wear-pointer app on your Wear OS watch or Android phone over Bluetooth LE.</string>
 </dict>
 </plist>
 EOF

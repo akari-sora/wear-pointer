@@ -25,6 +25,14 @@ use std::time::Instant;
 /// the watch resets its sequence number.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LinkEvent {
+    /// A scan for the pointer service started with nothing connected. Sent at
+    /// the start of every scan, rescans after a drop or a failed attempt included.
+    Scanning,
+    /// A peripheral advertising the pointer service was found and is about to
+    /// be connected. It is in BLE APP mode, whatever happens next.
+    Found {
+        device: String,
+    },
     Connected {
         epoch: u64,
         device: String,

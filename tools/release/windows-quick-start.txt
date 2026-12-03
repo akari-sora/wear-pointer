@@ -1,0 +1,20 @@
+Wear Pointer for Windows 11 (v@VERSION@)
+====================================
+
+1. Double-click "WearPointer.exe" to launch the System Tray receiver
+   (runs silently in the background with no console window).
+2. Right-click the crosshair icon in the bottom-right System Tray to:
+   - See watch connection & battery status
+   - Pause / Re-center Laser
+   - Select Target Display on multi-monitor setups (Auto, Display 1..N, Span All)
+   - Override Pointing Mode (LASER / AIR / TOUCH) or Sensitivity (400-3200 DPI)
+   - Toggle "Start with Windows" or view logs
+3. Open Wear Pointer on your Wear OS watch or Android phone (BLE APP link) - it connects automatically!
+   If the tray says "Not found: set the watch/phone link to BLE APP", the watch or phone is set to BT HID.
+
+Developer CLI:
+  Run ".\wear-pointer.exe --list-displays" or ".\wear-pointer.exe --debug" in PowerShell.
+
+Zero-Install Alternative:
+  Open Settings on the watch or phone and switch the link to "BT HID" to pair it
+  directly in Windows Settings -> Bluetooth & devices -> Add device.

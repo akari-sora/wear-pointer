@@ -241,10 +241,6 @@ impl PointerBackend for MacosBackend {
     }
 
     fn button(&mut self, button: Button, down: bool) -> Result<()> {
-        match button {
-            Button::Left => self.left_down = down,
-            Button::Right => self.right_down = down,
-        }
         let source = Self::source()?;
         let (kind, cg_button) = match (button, down) {
             (Button::Left, true) => (CGEventType::LeftMouseDown, CGMouseButton::Left),
@@ -255,12 +251,20 @@ impl PointerBackend for MacosBackend {
         let event = CGEvent::new_mouse_event(source, kind, CGPoint::new(self.x, self.y), cg_button)
             .map_err(|_| anyhow!("CGEvent button failed"))?;
         event.post(CGEventTapLocation::HID);
+        // Only a posted event changes what macOS holds. A press that failed must
+        // not turn the next move into a drag; a release that failed leaves the
+        // button held, and moves wait for it (`InjectGuard`).
+        match button {
+            Button::Left => self.left_down = down,
+            Button::Right => self.right_down = down,
+        }
         Ok(())
     }
 
     fn scroll(&mut self, delta_px: i32) -> Result<()> {
         let source = Self::source()?;
-        let event = CGEvent::new_scroll_event(source, ScrollEventUnit::PIXEL, 1, delta_px, 0, 0)
+        let wheel1 = crate::wheel::macos_wheel1(delta_px);
+        let event = CGEvent::new_scroll_event(source, ScrollEventUnit::PIXEL, 1, wheel1, 0, 0)
             .map_err(|_| anyhow!("CGEvent scroll failed"))?;
         event.post(CGEventTapLocation::HID);
         Ok(())

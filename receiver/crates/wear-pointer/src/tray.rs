@@ -6,6 +6,7 @@
 //!   (gracefully degrades to background headless operation when no tray watcher exists)
 
 use crate::autostart;
+use crate::scan_hint::SCAN_HINT_STATUS;
 use anyhow::Result;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -39,6 +40,9 @@ pub struct TraySnapshot {
     pub active_display_idx: usize,
     pub rx_hz: f64,
     pub accessibility_ok: bool,
+    /// Scanned long enough without finding anything in BLE APP mode: show
+    /// what to change on the watch or phone (see `scan_hint`).
+    pub scan_hint: bool,
 }
 
 impl Default for TraySnapshot {
@@ -58,6 +62,7 @@ impl Default for TraySnapshot {
             active_display_idx: 0,
             rx_hz: 0.0,
             accessibility_ok: true,
+            scan_hint: false,
         }
     }
 }
@@ -81,7 +86,7 @@ impl TraySnapshot {
 
     pub fn status_line(&self) -> String {
         if self.connected {
-            let name = self.device_label.as_deref().unwrap_or("Watch");
+            let name = self.device_label.as_deref().unwrap_or("Device");
             let batt = match self.battery_pct {
                 Some(pct) if self.charging => format!(" · {pct}% ⚡"),
                 Some(pct) => format!(" · {pct}%"),
@@ -89,8 +94,10 @@ impl TraySnapshot {
             };
             let prefix = if self.paused { "Paused" } else { "Connected" };
             format!("{prefix}: {name}{batt}")
+        } else if self.scan_hint {
+            SCAN_HINT_STATUS.to_string()
         } else {
-            "Waiting for watch (Bluetooth LE)…".to_string()
+            "Waiting for watch or phone (Bluetooth LE)…".to_string()
         }
     }
 
@@ -132,15 +139,21 @@ impl TraySnapshot {
             String::new()
         };
         if self.connected {
-            let name = self.device_label.as_deref().unwrap_or("Watch");
+            let name = self.device_label.as_deref().unwrap_or("Device");
             let state = if self.paused { "Paused" } else { "Active" };
             format!(
                 "Wear Pointer — {state} ({name}) · {} {} DPI{disp}",
                 self.effective_mode.label(),
                 self.effective_dpi
             )
+        } else if self.scan_hint {
+            // Windows keeps 127 characters of a tray tooltip; this stays well under.
+            format!(
+                "Wear Pointer — Nothing found. On the watch or phone, set the link to BLE APP. \
+                 BT HID needs no app here.{disp}"
+            )
         } else {
-            format!("Wear Pointer — Waiting for watch (BLE){disp}")
+            format!("Wear Pointer — Waiting for watch or phone (BLE){disp}")
         }
     }
 }
@@ -453,7 +466,7 @@ mod macos_imp {
         let _: () = msg_send![
             mode_menu,
             addItem: make_item(
-                "Follow Watch",
+                "Follow Watch/Phone",
                 act,
                 "",
                 handler,
@@ -495,7 +508,7 @@ mod macos_imp {
         let _: () = msg_send![
             dpi_menu,
             addItem: make_item(
-                "Follow Watch",
+                "Follow Watch/Phone",
                 act,
                 "",
                 handler,
@@ -882,7 +895,7 @@ mod windows_imp {
             append_item(
                 mode_menu,
                 ACT_MODE_WATCH as usize,
-                "Follow Watch",
+                "Follow Watch/Phone",
                 true,
                 snap.mode_override.is_none(),
             );
@@ -908,7 +921,7 @@ mod windows_imp {
             append_item(
                 dpi_menu,
                 ACT_DPI_WATCH as usize,
-                "Follow Watch",
+                "Follow Watch/Phone",
                 true,
                 snap.dpi_override.is_none(),
             );
@@ -1237,7 +1250,7 @@ mod linux_imp {
         children.push(leaf(
             ACT_MODE_WATCH,
             menu_item_props(
-                "Mode: Follow Watch",
+                "Mode: Follow Watch/Phone",
                 true,
                 Some("radio"),
                 snap.mode_override.is_none(),
@@ -1264,7 +1277,7 @@ mod linux_imp {
         children.push(leaf(
             ACT_DPI_WATCH,
             menu_item_props(
-                "DPI: Follow Watch",
+                "DPI: Follow Watch/Phone",
                 true,
                 Some("radio"),
                 snap.dpi_override.is_none(),
@@ -1526,8 +1539,11 @@ mod tests {
     #[test]
     fn formats_status_and_tooltip_cleanly() {
         let mut snap = TraySnapshot::default();
-        assert_eq!(snap.status_line(), "Waiting for watch (Bluetooth LE)…");
-        assert!(snap.tooltip_text().contains("Waiting for watch"));
+        assert_eq!(
+            snap.status_line(),
+            "Waiting for watch or phone (Bluetooth LE)…"
+        );
+        assert!(snap.tooltip_text().contains("Waiting for watch or phone"));
 
         snap.connected = true;
         snap.device_label = Some("Galaxy Watch7".into());
@@ -1543,6 +1559,52 @@ mod tests {
         snap.mode_override = Some(ControlMode::Touch);
         assert_eq!(snap.status_line(), "Paused: Galaxy Watch7 · 84% ⚡");
         assert!(snap.detail_line().contains("(Desktop override)"));
+
+        snap.device_label = None;
+        assert_eq!(snap.status_line(), "Paused: Device · 84% ⚡");
+    }
+
+    #[test]
+    fn scan_hint_replaces_the_waiting_text_until_something_connects() {
+        use wear_pointer_core::{Display, Rect};
+
+        let mut snap = TraySnapshot {
+            scan_hint: true,
+            ..TraySnapshot::default()
+        };
+        assert_eq!(snap.status_line(), SCAN_HINT_STATUS);
+        assert!(snap.status_line().contains("BLE APP"));
+        let tip = snap.tooltip_text();
+        assert!(tip.contains("BLE APP") && tip.contains("BT HID needs no app"));
+        assert!(!tip.contains("Waiting"));
+
+        // Windows truncates a tray tooltip at 127 UTF-16 units; keep the whole
+        // hint visible even with the multi-display suffix.
+        snap.layout = DesktopLayout::new(
+            (0..12)
+                .map(|i| {
+                    Display::new(
+                        i,
+                        format!("DISPLAY{i}"),
+                        Rect::new(f64::from(i) * 1920.0, 0.0, 1920.0, 1080.0),
+                        i == 0,
+                    )
+                })
+                .collect(),
+        );
+        let tip = snap.tooltip_text();
+        assert!(tip.ends_with(" · 12 displays"), "{tip}");
+        assert!(
+            tip.encode_utf16().count() <= 127,
+            "{} units: {tip}",
+            tip.encode_utf16().count()
+        );
+
+        // A live link wins over a stale hint flag.
+        snap.connected = true;
+        snap.device_label = Some("Pixel 9".into());
+        assert_eq!(snap.status_line(), "Connected: Pixel 9");
+        assert!(!snap.tooltip_text().contains("BLE APP"));
     }
 
     #[test]

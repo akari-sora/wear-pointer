@@ -23,8 +23,8 @@ android {
         applicationId = "dev.wearpointer"
         minSdk = 33
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.3.1"
+        versionCode = 10
+        versionName = "0.4.0"
     }
 
     signingConfigs {
@@ -74,10 +74,19 @@ android {
         // Dependency bumps are done deliberately with an on-watch retest, not by lint.
         disable += "GradleDependency"
         abortOnError = true
+        // The sensor, protocol and Bluetooth code lives in :shared; lint it here, as before the move.
+        checkDependencies = true
     }
 }
 
+composeCompiler {
+    // PointerRuntime.UiState lives in :shared now; see compose-stability.conf.
+    stabilityConfigurationFile = rootProject.layout.projectDirectory.file("compose-stability.conf")
+}
+
 dependencies {
+    implementation(project(":shared"))
+
     val composeBom = platform("androidx.compose:compose-bom:2024.10.01")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")

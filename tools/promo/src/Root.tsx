@@ -2,6 +2,7 @@ import React from "react";
 import { Composition } from "remotion";
 import { FPS, Promo, totalFrames } from "./Promo";
 import { LAUNCH_FPS, Launch, launchFrames } from "./launch/Launch";
+import { ANDROID_FPS, Android, androidFrames } from "./android/Android";
 
 export const RemotionRoot: React.FC = () => (
   <>
@@ -57,6 +58,28 @@ export const RemotionRoot: React.FC = () => (
           component={Launch}
           durationInFrames={launchFrames()}
           fps={LAUNCH_FPS}
+          width={1080}
+          height={1920}
+          defaultProps={{ o: "vertical" as const, lang }}
+        />
+      </React.Fragment>
+    ))}
+    {(["en", "zh"] as const).map((lang) => (
+      <React.Fragment key={`android-${lang}`}>
+        <Composition
+          id={`Android-${lang}`}
+          component={Android}
+          durationInFrames={androidFrames()}
+          fps={ANDROID_FPS}
+          width={1920}
+          height={1080}
+          defaultProps={{ o: "horizontal" as const, lang }}
+        />
+        <Composition
+          id={`AndroidVertical-${lang}`}
+          component={Android}
+          durationInFrames={androidFrames()}
+          fps={ANDROID_FPS}
           width={1080}
           height={1920}
           defaultProps={{ o: "vertical" as const, lang }}

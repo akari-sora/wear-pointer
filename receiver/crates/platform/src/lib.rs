@@ -8,6 +8,7 @@
 mod log_backend;
 #[cfg(any(test, feature = "uinput"))]
 mod residual;
+mod wheel;
 
 #[cfg(target_os = "linux")]
 mod hyprland;
@@ -31,9 +32,13 @@ pub use windows::WindowsBackend;
 use anyhow::Result;
 use wear_pointer_core::{Button, DesktopLayout, Screen};
 
+/// A call that returns `Ok` must have reached the OS or device, even when it
+/// changes nothing (a move to where the cursor already is): the engine's
+/// `InjectGuard` takes a successful call as proof that the backend still works.
 pub trait PointerBackend {
     fn motion_absolute(&mut self, x: f64, y: f64) -> Result<()>;
     fn button(&mut self, button: Button, down: bool) -> Result<()>;
+    /// `delta_px` > 0 is a clockwise bezel turn and scrolls down (see `wheel`).
     fn scroll(&mut self, delta_px: i32) -> Result<()>;
     fn screen(&self) -> Screen;
     /// Full multi-monitor desktop layout in global coordinates. Backends that

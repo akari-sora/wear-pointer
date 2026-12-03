@@ -116,7 +116,5 @@ if host_has_mouse; then
 fi
 
 print -r -- "RESULT name=$NAME register=$R_REG link=$R_LINK motion=$R_MOTION reconnect_app_restart=$R_A reconnect_host_bt_cycle=$R_B stop_while_drag=$R_STOP"
-if [[ $KEEP == 0 ]]; then
-  for port in 5580 5562; do [[ -f $H/emu$port.pid ]] && kill "$(cat $H/emu$port.pid)" 2>/dev/null && rm -f $H/emu$port.pid && log "stopped emulator-$port"; done
-fi
+[[ $KEEP == 0 ]] && stop_started
 [[ $R_REG == PASS* && $R_LINK == PASS && $R_MOTION == PASS* && $R_A == PASS* && $R_B == PASS* ]]

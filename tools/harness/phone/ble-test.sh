@@ -119,7 +119,5 @@ log "probe.log: $(wc -l < $H/probe.log) lines"
 R_REPLAY=$?
 log "replay exit=$R_REPLAY :"; tail -30 $H/replay.txt
 print -r -- "RESULT link=$R_LINK replay_exit=$R_REPLAY"
-if [[ $KEEP == 0 ]]; then
-  for port in 5580 5562; do [[ -f $H/emu$port.pid ]] && kill "$(cat $H/emu$port.pid)" 2>/dev/null && rm -f $H/emu$port.pid && log "stopped emulator-$port"; done
-fi
+[[ $KEEP == 0 ]] && stop_started
 [[ $R_LINK == PASS* && $R_REPLAY == 0 ]]

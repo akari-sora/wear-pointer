@@ -22,6 +22,21 @@ start_emu() {  # avd port
   log "started $avd on $port (pid $(cat $H/emu$port.pid))"
 }
 
+stop_started() {  # stop the emulators start_emu started (it leaves a pid file) and wait until they are gone
+  local port pid i
+  for port in 5580 5562; do
+    [[ -f $H/emu$port.pid ]] || continue
+    pid=$(cat $H/emu$port.pid)
+    $A -s emulator-$port emu kill >/dev/null 2>&1 || kill $pid 2>/dev/null
+    for i in $(seq 1 30); do
+      { kill -0 $pid 2>/dev/null || $A devices | grep -q "^emulator-${port}[[:space:]]" } || break
+      sleep 1
+    done
+    kill $pid 2>/dev/null
+    rm -f $H/emu$port.pid; log "stopped emulator-$port"
+  done
+}
+
 wait_boot() {  # port
   local i b
   for i in $(seq 1 90); do

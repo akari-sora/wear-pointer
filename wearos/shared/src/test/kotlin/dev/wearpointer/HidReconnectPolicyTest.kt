@@ -2,6 +2,7 @@ package dev.wearpointer
 
 import dev.wearpointer.ble.HidHostClass
 import dev.wearpointer.ble.HidHostFallback
+import dev.wearpointer.ble.HidPageResult
 import dev.wearpointer.ble.HidPairingWindow
 import dev.wearpointer.ble.HidReconnectPolicy
 import org.junit.Assert.assertEquals
@@ -83,6 +84,98 @@ class HidReconnectPolicyTest {
         assertNull(hosts.nextRetryDelayMs())
     }
 
+    /** A page started with the radio off stays CONNECTING until explicitly cancelled. */
+    private class RetryRadio(val radioBackAtMs: Long) {
+        val hosts = HidReconnectPolicy("phone", HidHostFallback.WATCH) {}
+        val pages = mutableListOf<Long>()
+        val cancellations = mutableListOf<Long>()
+        val ticks = mutableListOf<Long>()
+        var paging = false
+        var connectedAtMs: Long? = null
+
+        fun run() {
+            hosts.connected("phone")
+            assertTrue(hosts.disconnected("phone", 0))
+            var now = 0L
+            var delay = hosts.nextRetryDelayMs()
+            while (delay != null && hosts.retryHost != null) {
+                now += delay
+                ticks.add(now)
+                var reachable = false
+                delay = hosts.retryTick(
+                    page = {
+                        if (paging) HidPageResult.ALREADY_CONNECTING else {
+                            pages.add(now)
+                            paging = true
+                            reachable = now >= radioBackAtMs
+                            HidPageResult.STARTED
+                        }
+                    },
+                    cancelPage = {
+                        cancellations.add(now)
+                        paging = false
+                        assertFalse(hosts.disconnected("phone", now))
+                    },
+                )
+                if (paging && reachable) {
+                    hosts.connected("phone")
+                    connectedAtMs = now
+                    paging = false
+                }
+            }
+        }
+    }
+
+    @Test fun aFourSecondRadioOutageReconnectsOnAFreshPage() {
+        val radio = RetryRadio(radioBackAtMs = 4_000)
+        radio.run()
+        assertEquals(listOf(2_000L, 17_000L), radio.pages)
+        assertEquals(listOf(7_000L), radio.cancellations)
+        assertEquals(17_000L, radio.connectedAtMs)
+        assertNull(radio.hosts.retryTick({ error("page after connect") }, { error("cancel after connect") }))
+    }
+
+    @Test fun anOfflineHostHasNoPendingPageOrFurtherRetriesAfterTheFifthTick() {
+        val radio = RetryRadio(radioBackAtMs = Long.MAX_VALUE)
+        radio.run()
+        assertEquals(listOf(2_000L, 7_000L, 17_000L, 47_000L, 107_000L), radio.ticks)
+        assertEquals(listOf(2_000L, 17_000L, 107_000L), radio.pages)
+        assertEquals(listOf(7_000L, 47_000L, 107_000L), radio.cancellations)
+        assertFalse(radio.paging)
+        assertFalse(radio.hosts.disconnected("phone", 120_000))
+        assertNull(radio.hosts.retryTick({ error("sixth page") }, { error("sixth cancellation") }))
+    }
+
+    @Test fun onlyAnUninterruptedConnectingIntervalCancelsThePage() {
+        val hosts = policy("phone")
+        hosts.connected("phone")
+        assertTrue(hosts.disconnected("phone", 0))
+        assertEquals(2_000L, hosts.nextRetryDelayMs())
+        assertEquals(5_000L, hosts.retryTick({ HidPageResult.STARTED }, { error("fresh page") }))
+        assertFalse(hosts.disconnected("phone", 3_000))
+        assertEquals(10_000L, hosts.retryTick({ HidPageResult.ALREADY_CONNECTING }, { error("new interval") }))
+        assertFalse(hosts.disconnected("unrelated", 8_000))
+        var cancellations = 0
+        assertEquals(30_000L, hosts.retryTick({ HidPageResult.ALREADY_CONNECTING }, { cancellations++ }))
+        assertEquals(1, cancellations)
+    }
+
+    @Test fun anUnacknowledgedCancellationStillExpiresWithAnUnavailableFinalSnapshot() {
+        val hosts = policy("phone")
+        hosts.connected("phone")
+        assertTrue(hosts.disconnected("phone", 0))
+        assertEquals(2_000L, hosts.nextRetryDelayMs())
+        var cancellations = 0
+        val results = listOf(
+            HidPageResult.STARTED, HidPageResult.ALREADY_CONNECTING, HidPageResult.ALREADY_CONNECTING,
+            HidPageResult.ALREADY_CONNECTING, HidPageResult.UNKNOWN,
+        )
+        val delays = results.map { result -> hosts.retryTick({ result }, { cancellations++ }) }
+        assertEquals(listOf(5_000L, 10_000L, 30_000L, 60_000L, null), delays)
+        assertEquals(4, cancellations)
+        assertNull(hosts.retryHost)
+    }
+
     @Test fun anySuccessfulConnectionCancelsTheOldBudgetAndANewLossGetsItsOwn() {
         val hosts = policy()
         hosts.connected("phone")
@@ -104,6 +197,7 @@ class HidReconnectPolicyTest {
         hosts.transportClosed()
         assertNull(hosts.retryHost)
         assertNull(hosts.nextRetryDelayMs())
+        assertNull(hosts.retryTick({ error("page after Stop") }, { error("cancel after Stop") }))
         hosts.connected("tv")
         hosts.transportClosed()
         assertFalse(hosts.disconnected("tv", nowMs = 0))

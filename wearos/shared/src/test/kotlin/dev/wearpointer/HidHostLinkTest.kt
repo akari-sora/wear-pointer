@@ -19,6 +19,8 @@ class HidHostLinkTest {
     private val refusedPages = mutableSetOf<String>()
     private val connections = mutableListOf<Boolean>()
     private val wire = mutableListOf<String>()
+    private var nowMs = 0L
+    private val timers = mutableMapOf<Runnable, Long>()
     private var acceptReports = true
     private var acceptDisconnect = true
     private var resets = 0
@@ -27,6 +29,9 @@ class HidHostLinkTest {
             pages.add(device)
             device !in refusedPages
         },
+        cancelPage = { wire.add("cancel $it") },
+        postDelayed = { task, delay -> assertNull(timers.put(task, nowMs + delay)) },
+        removeCallbacks = { timers.remove(it) },
         sendButtonsUp = { send(it, 0) },
         disconnect = { device -> acceptDisconnect && wire.add("disconnect $device") },
         resetReports = {
@@ -35,6 +40,17 @@ class HidHostLinkTest {
         },
         connectionChanged = { connections.add(it) },
     )
+
+    private fun advanceTo(timeMs: Long) {
+        while (true) {
+            val next = timers.minByOrNull { it.value } ?: break
+            if (next.value > timeMs) break
+            nowMs = next.value
+            timers.remove(next.key)
+            next.key.run()
+        }
+        nowMs = timeMs
+    }
 
     private fun send(host: String, buttons: Int): Boolean {
         if (acceptReports) wire.add("$host buttons=$buttons")
@@ -72,6 +88,91 @@ class HidHostLinkTest {
         link.pageFailed("laptop")
         assertEquals("laptop", link.host)
         assertEquals(listOf("remembered", "laptop"), pages)
+    }
+
+    @Test fun hungWalkPageIsCancelledAndTheNextHostCanConnect() {
+        link.startWalk(listOf("offline", "laptop", "spare"))
+        advanceTo(14_999)
+        assertEquals(listOf("offline"), pages)
+        assertTrue(wire.isEmpty())
+        advanceTo(15_000)
+        assertEquals(listOf("cancel offline"), wire)
+        assertEquals(listOf("offline", "laptop"), pages)
+        link.pageFailed("offline") // Late DISCONNECTED from cancellation.
+        advanceTo(29_999)
+        link.adopt("laptop")
+        assertTrue(timers.isEmpty())
+        advanceTo(120_000)
+        assertEquals("laptop", link.host)
+        assertEquals(listOf("offline", "laptop"), pages)
+        assertEquals(listOf("cancel offline"), wire)
+    }
+
+    @Test fun aRefusedHandoffRetriesAsSoonAsTheOldHostDisconnects() {
+        refusedPages.add("laptop")
+        link.startWalk(listOf("offline", "laptop", "spare"))
+        advanceTo(15_000)
+        assertEquals(listOf("offline", "laptop"), pages)
+        advanceTo(15_100)
+        refusedPages.remove("laptop")
+        link.pageFailed("offline")
+        link.adopt("laptop")
+        advanceTo(120_000)
+        assertEquals(listOf("offline", "laptop", "laptop"), pages)
+        assertEquals(listOf("cancel offline"), wire)
+        assertTrue(timers.isEmpty())
+    }
+
+    @Test fun aMissingDisconnectCallbackCannotHoldUpARefusedHandoff() {
+        refusedPages.add("unavailable")
+        link.startWalk(listOf("offline", "unavailable", "laptop"))
+        advanceTo(15_999)
+        assertEquals(listOf("offline", "unavailable"), pages)
+        advanceTo(16_000)
+        assertEquals(listOf("offline", "unavailable", "unavailable", "laptop"), pages)
+        link.pageFailed("offline")
+        link.adopt("laptop")
+        assertTrue(timers.isEmpty())
+    }
+
+    @Test fun stopDuringARefusedHandoffCancelsItsRetry() {
+        refusedPages.add("laptop")
+        link.startWalk(listOf("offline", "laptop"))
+        advanceTo(15_000)
+        link.clear()
+        assertTrue(timers.isEmpty())
+        link.pageFailed("offline")
+        advanceTo(120_000)
+        assertEquals(listOf("offline", "laptop"), pages)
+    }
+
+    @Test fun disconnectedAndStopRemoveTheOldPageDeadlines() {
+        link.startWalk(listOf("first", "second", "third"))
+        advanceTo(4_000)
+        link.pageFailed("first")
+        advanceTo(18_999)
+        assertEquals(listOf("first", "second"), pages)
+        link.clear() // Stop, role change and Bluetooth off.
+        assertTrue(timers.isEmpty())
+        advanceTo(120_000)
+        assertTrue(wire.isEmpty())
+        assertEquals(listOf("first", "second"), pages)
+    }
+
+    @Test fun replacingAWalkToTheSameHostStartsANewDeadlineAndExhaustsOnce() {
+        link.startWalk(listOf("first", "stale"))
+        advanceTo(7_000)
+        link.startWalk(listOf("first", "last"))
+        advanceTo(21_999)
+        assertTrue(wire.isEmpty())
+        advanceTo(22_000)
+        assertEquals(listOf("first", "first", "last"), pages)
+        advanceTo(37_000)
+        assertEquals(listOf("cancel first", "cancel last"), wire)
+        assertTrue(timers.isEmpty())
+        link.pageFailed("last")
+        advanceTo(120_000)
+        assertEquals(listOf("first", "first", "last"), pages)
     }
 
     @Test fun replacementClosureAndExhaustionDiscardTheRemainingCandidates() {

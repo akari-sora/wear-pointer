@@ -5,6 +5,9 @@ internal enum class HidPairingRelease { RETRY, DISCONNECT_REQUESTED, REOPEN_PROF
 /** The live HID target and the single outgoing page awaiting a stack callback. Mutated on the handler. */
 internal class HidHostLink<T : Any>(
     private val page: (T) -> Boolean,
+    private val cancelPage: (T) -> Unit,
+    private val postDelayed: (Runnable, Long) -> Unit,
+    private val removeCallbacks: (Runnable) -> Unit,
     private val sendButtonsUp: (T) -> Boolean,
     private val disconnect: (T) -> Boolean,
     private val resetReports: () -> Unit,
@@ -16,6 +19,18 @@ internal class HidHostLink<T : Any>(
     val releasingForPairing: Boolean get() = releaseDeadlineMs != null
     private val remaining = ArrayDeque<T>()
     private var paging: T? = null
+    private var cancelling: T? = null
+    private val retryAfterCancel = Runnable {
+        cancelling = null
+        pageNext()
+    }
+    private val pageTimeout = Runnable {
+        val device = paging ?: return@Runnable
+        paging = null
+        cancelling = device
+        cancelPage(device)
+        if (cancelling == device) pageNext()
+    }
 
     fun startWalk(candidates: List<T>) {
         cancelWalk()
@@ -25,20 +40,42 @@ internal class HidHostLink<T : Any>(
     }
 
     fun pageFailed(device: T) {
-        if (paging == device) pageNext()
+        if (cancelling == device) {
+            removeCallbacks(retryAfterCancel)
+            cancelling = null
+            pageNext()
+        } else if (paging == device) {
+            pageNext()
+        }
     }
 
     private fun pageNext() {
+        removeCallbacks(pageTimeout)
         while (remaining.isNotEmpty()) {
             val device = remaining.removeFirst()
             paging = device
-            if (page(device)) return
+            if (page(device)) {
+                cancelling = null
+                if (paging == device) postDelayed(pageTimeout, PAGE_TIMEOUT_MS)
+                return
+            }
+            if (cancelling != null) {
+                // The single HID link may still be busy disconnecting the previous host.
+                paging = null
+                remaining.addFirst(device)
+                postDelayed(retryAfterCancel, DISCONNECT_GRACE_MS)
+                return
+            }
         }
         paging = null
+        cancelling = null
     }
 
     fun cancelWalk() {
+        removeCallbacks(pageTimeout)
+        removeCallbacks(retryAfterCancel)
         paging = null
+        cancelling = null
         remaining.clear()
     }
 
@@ -82,6 +119,9 @@ internal class HidHostLink<T : Any>(
     }
 
     private companion object {
+        // Give a normal Bluetooth page time to complete while bounding each unreachable candidate's turn.
+        const val PAGE_TIMEOUT_MS = 15_000L
+        const val DISCONNECT_GRACE_MS = 1_000L
         const val RELEASE_TIMEOUT_MS = 200L
     }
 }

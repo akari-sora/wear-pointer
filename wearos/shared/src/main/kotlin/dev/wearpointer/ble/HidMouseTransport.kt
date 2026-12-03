@@ -52,24 +52,31 @@ class HidMouseTransport(
     private val reconnect = hidReconnectPolicy(context, fallback)
     private val engine = HidMotionEngine(initialMode = initialMode, initialDpi = initialDpi)
     private val scheduler = HidReportScheduler()
+    private val link = HidHostLink<BluetoothDevice>(
+        page = ::pageBondedHost,
+        sendButtonsUp = ::sendButtonsUp,
+        disconnect = ::disconnectHost,
+        resetReports = ::resetLinkState,
+        connectionChanged = listener::onConnectionChanged,
+    )
     private val flushRunnable = Runnable { flushScheduledReports() }
     private val postBondConnectRunnable = Runnable { tryAutoConnectHost(pluggedDevice = null) }
     private val retryRunnable = Runnable { retryLostHost() }
+    private val pairingReleaseRunnable = Runnable { finishPairingRelease() }
 
     private var proxy: BluetoothHidDevice? = null
-    @Volatile private var hostDevice: BluetoothDevice? = null
+    private var pairingDisconnect: BluetoothDevice? = null
     @Volatile private var appRegistered = false
     @Volatile private var running = false
     private var radioOn = false
     private var profileListener: HidServiceListener? = null
     private var registration: Any? = null
-    private var singleAttemptOnRegistration = false
     private var receiverRegistered = false
     private var triedQosFallback = false
     private var registeredWithQos = false
 
     override val ready: Boolean
-        get() = running && appRegistered && hostDevice != null
+        get() = running && appRegistered && link.host != null
 
     private val radioReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context, intent: Intent) {
@@ -105,12 +112,12 @@ class HidMouseTransport(
                             if (reconnect.retryHost == null) handler.removeCallbacks(retryRunnable)
                             return@onHandler
                         }
-                        if (bondState == BluetoothDevice.BOND_BONDED && hostDevice == device) {
+                        if (bondState == BluetoothDevice.BOND_BONDED && link.host == device) {
                             reconnect.connected(device.address)
                             return@onHandler
                         }
                         if (bondState != BluetoothDevice.BOND_BONDED || !radioOn || !appRegistered ||
-                            hostDevice != null || reconnect.retryHost != null ||
+                            link.host != null || reconnect.retryHost != null ||
                             !reconnect.eligible(device.address, hostClass(device), SystemClock.elapsedRealtime())
                         ) {
                             return@onHandler
@@ -149,12 +156,10 @@ class HidMouseTransport(
                 if (profileListener !== this) return@onHandler
                 profileListener = null
                 val wasReady = ready
-                singleAttemptOnRegistration = false
                 proxy = null
                 appRegistered = false
-                hostDevice = null
                 closeRegistration()
-                resetLinkState()
+                link.clear()
                 if (wasReady) listener.onConnectionChanged(false)
                 if (running && radioOn) {
                     listener.onStatus("HID service reset")
@@ -172,8 +177,7 @@ class HidMouseTransport(
                 closeRegistration()
                 val wasReady = ready
                 appRegistered = false
-                hostDevice = null
-                resetLinkState()
+                link.clear()
                 if (wasReady) listener.onConnectionChanged(false)
                 val hid = proxy
                 if (radioOn && registeredWithQos && !triedQosFallback && hid != null) {
@@ -187,8 +191,6 @@ class HidMouseTransport(
             }
 
             appRegistered = true
-            val singleAttempt = singleAttemptOnRegistration
-            singleAttemptOnRegistration = false
             Log.i(TAG, "BluetoothHidDevice registered (qos=$registeredWithQos)")
 
             val hid = proxy ?: return
@@ -199,7 +201,7 @@ class HidMouseTransport(
             if (connected.any { adoptConnectedHost(it) }) return
 
             listener.onStatus("HID ready — pair PC")
-            tryAutoConnectHost(pluggedDevice, singleAttempt)
+            tryAutoConnectHost(pluggedDevice)
         }
 
         @SuppressLint("MissingPermission")
@@ -209,24 +211,24 @@ class HidMouseTransport(
             when (state) {
                 BluetoothProfile.STATE_CONNECTED -> adoptConnectedHost(device)
                 BluetoothProfile.STATE_CONNECTING -> {
-                    if (hostDevice == null) {
+                    if (link.host == null) {
                         listener.onStatus("Connecting")
                     }
                 }
                 BluetoothProfile.STATE_DISCONNECTED -> {
-                    if (hostDevice == device || hostDevice == null) {
-                        val wasReady = ready
-                        if (hostDevice == device) {
-                            hostDevice = null
-                        }
-                        val remaining = runCatching { proxy?.connectedDevices }.getOrNull().orEmpty()
-                        if (remaining.any { it != device && adoptConnectedHost(it) }) return
-                        if (wasReady) {
-                            resetLinkState()
-                            listener.onConnectionChanged(false)
-                        }
-                        listener.onStatus("HID ready — pair PC")
-                        if (reconnect.disconnected(device.address)) scheduleRetry()
+                    val active = link.host
+                    if (active != null && active != device) return
+                    val releasedForPairing = pairingDisconnect == device
+                    if (releasedForPairing) pairingDisconnect = null
+                    if (active != null) link.clear()
+                    val remaining = runCatching { proxy?.connectedDevices }.getOrNull().orEmpty()
+                    if (remaining.any { it != device && adoptConnectedHost(it) }) return
+                    if (active != null) listener.onConnectionChanged(false)
+                    listener.onStatus("HID ready — pair PC")
+                    when {
+                        reconnect.disconnected(device.address, SystemClock.elapsedRealtime()) -> scheduleRetry()
+                        releasedForPairing -> reconnectIfIdle()
+                        else -> link.pageFailed(device)
                     }
                 }
             }
@@ -243,7 +245,7 @@ class HidMouseTransport(
                         device,
                         BluetoothHidDevice.REPORT_TYPE_INPUT,
                         HidMotionEngine.HID_REPORT_ID.toByte(),
-                        engine.currentReportBytes(),
+                        if (link.releasingForPairing) HidReport(0, 0, 0, 0).toBytes() else engine.currentReportBytes(),
                     )
                 } else {
                     hid.reportError(device, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ)
@@ -263,10 +265,9 @@ class HidMouseTransport(
             reconnect.unplugged(device.address)
             handler.removeCallbacks(retryRunnable)
             handler.removeCallbacks(postBondConnectRunnable)
-            if (hostDevice == device) {
+            if (link.host == device) {
                 val wasReady = ready
-                hostDevice = null
-                resetLinkState()
+                link.clear()
                 if (wasReady) listener.onConnectionChanged(false)
                 if (running && radioOn && appRegistered) {
                     listener.onStatus("HID ready — pair PC")
@@ -291,51 +292,65 @@ class HidMouseTransport(
     }
 
     override fun requestReconnect() {
-        onHandler { reconnectIfIdle(singleAttempt = true) }
+        onHandler { reconnectIfIdle() }
     }
 
-    private fun reconnectIfIdle(singleAttempt: Boolean) {
-        if (!running || !radioOn || hostDevice != null) return
+    private fun reconnectIfIdle() {
+        if (!running || !radioOn || link.host != null) return
         val hid = proxy
         when {
-            appRegistered -> tryAutoConnectHost(pluggedDevice = null, singleAttempt = singleAttempt)
-            hid == null && profileListener == null -> {
-                singleAttemptOnRegistration = singleAttempt
-                openHidProfile()
-            }
-            hid != null && registration == null -> {
-                singleAttemptOnRegistration = singleAttempt
-                registerHidApp(hid, useQos = registeredWithQos)
-            }
+            appRegistered -> tryAutoConnectHost(pluggedDevice = null)
+            hid == null && profileListener == null -> openHidProfile()
+            hid != null && registration == null -> registerHidApp(hid, useQos = registeredWithQos)
         }
     }
 
     /** Called on the runtime handler before requesting discoverability. Keep the Bluetooth bond. */
     @SuppressLint("MissingPermission")
     fun releaseForPairing(durationMs: Long) {
-        val previous = reconnect.releaseForPairing(SystemClock.elapsedRealtime(), durationMs)
+        val active = link.host
+        val previous = reconnect.releaseForPairing(SystemClock.elapsedRealtime(), durationMs, active?.address)
+        link.cancelWalk()
         handler.removeCallbacks(retryRunnable)
         handler.removeCallbacks(postBondConnectRunnable)
-        val hid = proxy
-        if (previous != null && hid != null) {
-            val active = hostDevice
-            val device = active ?: bondedDevices()?.firstOrNull { it.address == previous }
-            if (device != null && device.address == previous) {
-                if (active == device) {
-                    releaseButtons(hid, device)
-                    hostDevice = null
-                    resetLinkState()
-                    listener.onConnectionChanged(false)
+        if (active != null) {
+            pairingDisconnect = active
+            finishPairingRelease()
+            return
+        }
+        if (previous != null) bondedDevices()?.firstOrNull { it.address == previous }?.let(::disconnectHost)
+        reconnectIfIdle()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun finishPairingRelease() {
+        handler.removeCallbacks(pairingReleaseRunnable)
+        if (!running || !radioOn || !appRegistered) return
+        val device = link.host ?: return
+        when (link.releaseForPairing(SystemClock.uptimeMillis())) {
+            HidPairingRelease.RETRY ->
+                handler.postDelayed(pairingReleaseRunnable, HidReportScheduler.CRITICAL_BACKOFF_MS)
+            HidPairingRelease.DISCONNECT_REQUESTED -> {
+                // A second host can be paged once Android frees the single HID link.
+                if (pairingDisconnect == device &&
+                    runCatching { proxy?.getConnectionState(device) }.getOrNull() == BluetoothProfile.STATE_DISCONNECTED
+                ) {
+                    pairingDisconnect = null
+                    reconnectIfIdle()
                 }
-                runCatching { hid.disconnect(device) }.onFailure { Log.w(TAG, "release HID host", it) }
+            }
+            HidPairingRelease.REOPEN_PROFILE -> {
+                Log.w(TAG, "HID disconnect refused; reopening the profile for pairing")
+                tearDownHid()
+                listener.onConnectionChanged(false)
+                if (running && radioOn) openHidProfile()
             }
         }
-        reconnectIfIdle(singleAttempt = false)
     }
 
     /** Called on [handler] by `PointerRuntime`. */
     override fun send(packet: ByteArray, reliable: Boolean): Boolean {
-        if (!ready) return false
+        if (!ready || link.releasingForPairing) return false
         val reports = engine.process(packet)
         if (reports.isEmpty()) return true
         val nowMs = SystemClock.uptimeMillis()
@@ -353,9 +368,8 @@ class HidMouseTransport(
     override fun dropLinkForTest(reason: String) {
         onHandler {
             Log.w(TAG, "dropping HID link: $reason")
-            val active = hostDevice
-            hostDevice = null
-            resetLinkState()
+            val active = link.host
+            link.clear()
             if (active != null) {
                 runCatching { proxy?.disconnect(active) }
             }
@@ -442,31 +456,33 @@ class HidMouseTransport(
 
     @SuppressLint("MissingPermission")
     private fun adoptConnectedHost(device: BluetoothDevice): Boolean {
+        if (link.host == device) return true
         val bondState = runCatching { device.bondState }.getOrNull() ?: return false
         val bonded = bondState == BluetoothDevice.BOND_BONDED
         reconnect.connected(device.address, bonded)
+        pairingDisconnect = null
         handler.removeCallbacks(retryRunnable)
-        val wasConnected = hostDevice != null
-        hostDevice = device
-        resetLinkState()
-        if (!wasConnected) {
-            listener.onConnectionChanged(true)
-        }
+        link.adopt(device)
         listener.onStatus("Connected")
         return true
     }
 
     @SuppressLint("MissingPermission")
-    private fun tryAutoConnectHost(pluggedDevice: BluetoothDevice?, singleAttempt: Boolean = false) {
-        val hid = proxy ?: return
-        if (!running || !radioOn || !appRegistered || hostDevice != null) return
-        val bonds = bondedDevices()?.associateBy { it.address } ?: return
+    private fun tryAutoConnectHost(pluggedDevice: BluetoothDevice?) {
+        if (!running || !radioOn || !appRegistered || link.host != null) return
+        val bonds = bondedDevices()?.associateBy { it.address } ?: return link.cancelWalk()
         val order = reconnect.candidates(
-            bonds.mapValues { hostClass(it.value) }, pluggedDevice?.address, SystemClock.elapsedRealtime(), singleAttempt,
+            bonds.mapValues { hostClass(it.value) }, pluggedDevice?.address, SystemClock.elapsedRealtime(),
         )
-        for (address in order) {
-            if (connectHost(hid, bonds.getValue(address))) return
-        }
+        link.startWalk(order.map(bonds::getValue))
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun pageBondedHost(device: BluetoothDevice): Boolean {
+        val hid = proxy ?: return false
+        if (!running || !radioOn || !appRegistered || link.host != null) return false
+        if (runCatching { device.bondState }.getOrNull() != BluetoothDevice.BOND_BONDED) return false
+        return connectHost(hid, device)
     }
 
     @SuppressLint("MissingPermission")
@@ -495,7 +511,7 @@ class HidMouseTransport(
     private fun retryLostHost() {
         val address = reconnect.retryHost ?: return
         val hid = proxy ?: return
-        if (!running || !radioOn || !appRegistered || hostDevice != null) return
+        if (!running || !radioOn || !appRegistered || link.host != null) return
         val bonds = bondedDevices()
         if (bonds != null) {
             val device = bonds.firstOrNull { it.address == address }
@@ -509,6 +525,7 @@ class HidMouseTransport(
     }
 
     private fun closeRegistration() {
+        pairingDisconnect = null
         registration = null
         handler.removeCallbacks(retryRunnable)
         reconnect.transportClosed()
@@ -528,7 +545,7 @@ class HidMouseTransport(
     @SuppressLint("MissingPermission")
     private fun transmitReport(report: HidReport): Boolean {
         val hid = proxy ?: return false
-        val target = hostDevice ?: return false
+        val target = link.host ?: return false
         return try {
             hid.sendReport(target, HidMotionEngine.HID_REPORT_ID, report.toBytes())
         } catch (err: SecurityException) {
@@ -541,7 +558,7 @@ class HidMouseTransport(
     }
 
     private fun flushScheduledReports() {
-        if (!ready) {
+        if (!ready || link.releasingForPairing) {
             scheduler.clear()
             return
         }
@@ -558,6 +575,7 @@ class HidMouseTransport(
 
     private fun resetLinkState() {
         handler.removeCallbacks(flushRunnable)
+        handler.removeCallbacks(pairingReleaseRunnable)
         handler.removeCallbacks(postBondConnectRunnable)
         scheduler.clear()
         engine.resetLink()
@@ -566,14 +584,12 @@ class HidMouseTransport(
     @SuppressLint("MissingPermission")
     private fun tearDownHid() {
         profileListener = null
-        singleAttemptOnRegistration = false
         closeRegistration()
         val hid = proxy
-        val active = hostDevice
-        if (hid != null && active != null) releaseButtons(hid, active)
-        hostDevice = null
+        val active = link.host
+        if (active != null && (engine.heldButtons != 0 || link.releasingForPairing)) sendButtonsUp(active)
         appRegistered = false
-        resetLinkState()
+        link.clear()
         if (hid != null) {
             runCatching { hid.unregisterApp() }
                 .onFailure { Log.w(TAG, "unregisterApp", it) }
@@ -583,10 +599,19 @@ class HidMouseTransport(
     }
 
     @SuppressLint("MissingPermission")
-    private fun releaseButtons(hid: BluetoothHidDevice, device: BluetoothDevice) {
-        if (engine.heldButtons != 0) {
-            runCatching { hid.sendReport(device, HidMotionEngine.HID_REPORT_ID, HidReport(0, 0, 0, 0).toBytes()) }
-        }
+    private fun sendButtonsUp(device: BluetoothDevice): Boolean = runCatching {
+        proxy?.sendReport(device, HidMotionEngine.HID_REPORT_ID, HidReport(0, 0, 0, 0).toBytes()) == true
+    }.getOrDefault(false)
+
+    @SuppressLint("MissingPermission")
+    private fun disconnectHost(device: BluetoothDevice): Boolean {
+        val hid = proxy ?: return false
+        return runCatching {
+            hid.disconnect(device) || when (hid.getConnectionState(device)) {
+                BluetoothProfile.STATE_DISCONNECTING, BluetoothProfile.STATE_DISCONNECTED -> true
+                else -> false
+            }
+        }.getOrElse { Log.w(TAG, "release HID host", it); false }
     }
 
     private fun closeProxyOnly(hid: BluetoothHidDevice?) {

@@ -111,7 +111,13 @@ host_connect_from_settings() {  # host taps the saved watch in Bluetooth setting
   h shell input keyevent KEYCODE_HOME
 }
 
-pair() {
+shot_both() {  # name: save both screens next to the log, for a failed UI step
+  w exec-out screencap -p > $H/$1-watch.png 2>/dev/null
+  h exec-out screencap -p > $H/$1-host.png 2>/dev/null
+  log "screens saved: $H/$1-watch.png $H/$1-host.png"
+}
+
+pair_once() {
   log "pairing: watch discoverable"
   w shell am start -a android.bluetooth.adapter.action.REQUEST_DISCOVERABLE \
     --ei android.bluetooth.adapter.extra.DISCOVERABLE_DURATION 300 >/dev/null
@@ -123,6 +129,15 @@ pair() {
   h shell input keyevent KEYCODE_HOME
 }
 
+pair() {  # the host's pairing dialog sometimes does not come up on the first tap; try twice
+  pair_once && return 0
+  shot_both pair-fail-1
+  h shell input keyevent KEYCODE_BACK; h shell input keyevent KEYCODE_HOME; sleep 2
+  pair_once && return 0
+  shot_both pair-fail-2
+  return 1
+}
+
 R_LINK=FAIL; R_MOTION=FAIL; R_A=FAIL; R_B=FAIL
 
 start_emu $WATCH_AVD $WATCH_PORT || { print -r -- "RESULT emulator=FAIL (port $WATCH_PORT busy)"; exit 1; }
@@ -130,9 +145,10 @@ start_emu $HOST_AVD $HOST_PORT || { print -r -- "RESULT emulator=FAIL (port $HOS
 wait_boot $WATCH_PORT && wait_boot $HOST_PORT || { print -r -- "RESULT boot=FAIL"; exit 1; }
 
 log "install $APK"
-out=$(w install -r -g "$APK" 2>&1 | tr -d '\r' | tail -1)
-log "install: $out"
-if [[ "$out" != Success* ]]; then print -r -- "RESULT install=FAIL ($out)"; exit 1; fi
+out=$(w install -r -g "$APK" 2>&1 | tr -d '\r'); st=$?
+out=${out##*$'\n'}
+log "install: $out (exit $st)"
+if (( st != 0 )) || [[ "$out" != Success* ]]; then print -r -- "RESULT install=FAIL ($out, exit $st)"; exit 1; fi
 w shell am force-stop dev.wearpointer
 # Set role and mode without dropping other keys (a remembered host, for example).
 cur=$(w shell "run-as dev.wearpointer cat shared_prefs/wear-pointer.xml" 2>/dev/null)

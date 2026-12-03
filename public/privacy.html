@@ -65,7 +65,7 @@
     <h2>3. Local Storage</h2>
     <p>
       Wear Pointer stores no personal accounts, credentials, or cloud backups (<code>android:allowBackup="false"</code>). Live session data (sensor readings, pointer state) exists only in memory while the app is running and is discarded when you tap <strong>Stop</strong> or close the app.
-      The app keeps a few settings in its private storage on the device: the link type, pointing mode and sensitivity, and, for the <strong>BT HID</strong> link, the Bluetooth address of the last host that connected, so the app can reconnect to it. These never leave the device and are deleted when you clear the app's data or uninstall it. Removing that pairing in the Bluetooth settings of the device running Wear Pointer also makes the app forget the host.
+      The app keeps a few settings in its private storage on the device: the link type, pointing mode and sensitivity, and, for the <strong>BT HID</strong> link, the Bluetooth address of the last host that connected, so the app can reconnect to it. They stay on the device, except that the pointer link tells your own receiver the current pointing mode and sensitivity so it can follow them; the host address is never sent anywhere. They are deleted when you clear the app's data or uninstall it. Removing that pairing in the Bluetooth settings of the device running Wear Pointer also makes the app forget the host.
     </p>
 
     <h2>4. Children's Privacy</h2>

@@ -28,16 +28,22 @@
     <string name="hint_start">點下方的「開始」</string>
     <string name="hint_drag_touch">滑動來拖曳</string>
     <string name="hint_drag_release">放開即放下</string>
+    <string name="hint_drag_a11y">已按住。再用同一個動作放開。</string>
     <string name="hint_paused_laser">暫停時仍持續追蹤</string>
     <string name="hint_paused_clutch">離合中：游標停住不動</string>
     <string name="hint_wait_ble">在電腦上打開 Wear Pointer 應用程式</string>
     <string name="hint_wait_hid">在電腦的藍牙設定裡配對這支手機</string>
-    <string name="hint_wait_alt">正在尋找電腦</string>
+    <string name="hint_wait_alt">電腦端程式尚未支援 ALT</string>
     <string name="hint_touch">點按＝點擊 · 長按＝拖曳 · 雙指＝右鍵</string>
     <string name="hint_pointer">點按＝點擊 · 長按＝拖曳 · 雙指＝右鍵</string>
     <string name="pad_desc_touch">觸控板：滑動移動游標，點按為點擊，長按為拖曳，雙指點按為右鍵</string>
     <string name="pad_desc_click">點擊板：點按為左鍵，長按為拖曳，雙指點按為右鍵</string>
     <string name="scroll_desc">捲動條：上下滑動來捲動</string>
+    <string name="a11y_left_click">左鍵點擊</string>
+    <string name="a11y_drag_hold">按住左鍵（拖曳）</string>
+    <string name="a11y_drag_release">放開左鍵</string>
+    <string name="a11y_scroll_up">向上捲動</string>
+    <string name="a11y_scroll_down">向下捲動</string>
 
     <string name="btn_right">右鍵</string>
     <string name="btn_center">置中</string>
@@ -82,9 +88,10 @@
     <string name="link_hid_title">BT HID（免安裝）</string>
     <string name="link_hid_desc">一般的藍牙滑鼠，可用於電腦、平板和電視，不必安裝任何東西。</string>
     <string name="link_alt_title">ALT（由電腦廣播）</string>
-    <string name="link_alt_desc">備援：電腦程式負責廣播，這支手機去連它。</string>
+    <string name="link_alt_desc">尚未支援：電腦端程式還不能廣播，這個連線方式不會連上。請改選 BLE APP 或 BT HID。</string>
     <string name="pair_button">開放配對搜尋</string>
     <string name="pair_note">接著在電腦的藍牙設定裡配對這支手機。</string>
+    <string name="pair_note_connected">會先放開目前連線的電腦，再讓這支手機開放搜尋 2 分鐘。接著在新電腦的藍牙設定裡配對它。</string>
     <string name="sec_sensitivity">靈敏度</string>
     <string name="dpi_value">%1$d DPI</string>
     <string name="dpi_reach">雷射可及範圍 ±%1$s°</string>

@@ -81,6 +81,24 @@ class VolumeKeyClickerTest {
     }
 
     @Test
+    fun aCanceledPressBeforeTheHoldDoesNotClick() {
+        // FLAG_CANCELED, for example when focus moves away mid-press.
+        assertTrue(keys.onKeyDown(Key.LEFT, 0, 1_000, active = true))
+        assertTrue(keys.onKeyUp(Key.LEFT, 2_000, canceled = true))
+        keys.onHoldElapsed()
+        assertEquals(listOf("schedule(350)", "cancel"), sink.events)
+    }
+
+    @Test
+    fun aCanceledPressAfterTheDragStartedStillReleasesIt() {
+        keys.onKeyDown(Key.LEFT, 0, 1_000, active = true)
+        keys.onHoldElapsed()
+        assertTrue(keys.onKeyUp(Key.LEFT, 2_000, canceled = true))
+        assertFalse(keys.isDragging)
+        assertEquals(listOf("schedule(350)", "dragDown@1000", "cancel", "dragUp@2000"), sink.events)
+    }
+
+    @Test
     fun aLateHoldTimerAfterTheKeyCameUpDoesNothing() {
         keys.onKeyDown(Key.LEFT, 0, 1_000, active = true)
         keys.onKeyUp(Key.LEFT, 2_000)

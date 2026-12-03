@@ -94,6 +94,15 @@ object PointerRuntime : SensorEventListener, LinkListener {
      * [stop] stops that class.
      */
     @Volatile private var hostService: Class<out Service>? = null
+
+    /**
+     * True once the session was stopped in this process (the Stop button, the
+     * notification's Stop) until the service starts it again. [stoppedByUser]
+     * also sees a Stop from a process the system killed since.
+     */
+    @Volatile var userStopped = false
+        private set
+    private var stopRecord: StopRecord? = null
     private var sensorManager: SensorManager? = null
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
@@ -129,6 +138,8 @@ object PointerRuntime : SensorEventListener, LinkListener {
     @Synchronized
     fun ensureStarted(context: Context) {
         if (context is Service) hostService = context.javaClass
+        userStopped = false
+        stopRecord(context).start()
         if (started) {
             refreshPermissionFlag(context)
             return
@@ -343,6 +354,10 @@ object PointerRuntime : SensorEventListener, LinkListener {
 
     @Synchronized
     fun teardown() {
+        // Every stop path runs through here: the app's Stop (stop()) and both
+        // apps' notification Stop, which call teardown() from their service.
+        userStopped = true
+        appContext?.let { stopRecord(it).stop() }
         if (!started && transport == null && wakeLock == null && thread == null) {
             _state.update { it.copy(status = "Stopped", connected = false, paused = false) }
             return
@@ -718,11 +733,27 @@ object PointerRuntime : SensorEventListener, LinkListener {
         }
     }
 
+    /**
+     * Whether the user's Stop is still in force, in this process or from one the
+     * system killed after it. Activities pass it to [AutoStart.shouldStart].
+     */
+    fun stoppedByUser(context: Context): Boolean = userStopped || stopRecord(context).stopped
+
+    @Synchronized
+    private fun stopRecord(context: Context): StopRecord = stopRecord ?: run {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        StopRecord(
+            read = { prefs.getBoolean(KEY_USER_STOPPED, false) },
+            write = { prefs.edit().putBoolean(KEY_USER_STOPPED, it).apply() },
+        ).also { stopRecord = it }
+    }
+
     private const val ACTION_DEBUG_DROP_LINK = "dev.wearpointer.DEBUG_DROP_LINK"
     private const val DISCOVERABLE_DURATION_SEC = 120
     private const val KEY_ROLE = "role"
     private const val KEY_DPI = "dpi"
     private const val KEY_MODE = "mode"
+    private const val KEY_USER_STOPPED = "userStopped"
     private const val SAMPLE_US = 10_000
     private const val UI_AIM_INTERVAL_NS = 33_000_000L
     private const val WAKE_MS = 10 * 60 * 1000L

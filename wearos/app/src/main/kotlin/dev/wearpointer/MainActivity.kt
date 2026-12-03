@@ -78,14 +78,18 @@ class MainActivity : ComponentActivity() {
                 onExit = { finish() },
             )
         }
-        // Start on a fresh launch only. A font size, locale or display size change
-        // recreates the activity, and must not undo the user's Stop.
-        if (savedInstanceState == null && hasBlePermissions()) {
+        // Start on a fresh launch. A recreation (rotation, a font, locale or display
+        // size change) or a restore after the system killed the process starts it
+        // only if the user had not stopped it, in this process or before it died.
+        val restored = savedInstanceState != null
+        if (AutoStart.shouldStart(restored, PointerRuntime.stoppedByUser(this)) && hasBlePermissions()) {
             startPointer()
             // Bluetooth was granted earlier (for example before an update), so the
             // combined request never ran. Without notifications the system hides
             // the session's Ongoing Activity; ask once, on its own.
-            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            if (savedInstanceState == null &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
                 notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }

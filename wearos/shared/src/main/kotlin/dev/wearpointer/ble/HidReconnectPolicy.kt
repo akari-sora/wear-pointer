@@ -10,20 +10,15 @@ internal enum class HidHostClass { COMPUTER, PHONE, AUDIO_VIDEO, WEARABLE, HEALT
  * by itself is never refused: Pair PC is also how people re-pair or wake the computer they already use.
  */
 internal class HidPairingWindow {
-    private var address: String? = null
+    private var excluded = emptySet<String>()
     private var untilMs = 0L
 
-    @Synchronized fun excludes(host: String, nowMs: Long) = host == address && nowMs < untilMs
+    @Synchronized fun excludes(host: String, nowMs: Long) = nowMs < untilMs && host in excluded
 
-    @Synchronized fun release(host: String?, nowMs: Long, durationMs: Long): String? {
-        address = host ?: address?.takeIf { excludes(it, nowMs) }
+    @Synchronized fun release(remembered: String?, active: String?, nowMs: Long, durationMs: Long) {
+        val released = setOfNotNull(remembered, active)
+        if (released.isNotEmpty() || nowMs >= untilMs) excluded = released
         untilMs = nowMs + durationMs
-        return address
-    }
-
-    /** The excluded host connected anyway: the user chose it, so it may be paged again. */
-    @Synchronized fun accepted(host: String) {
-        if (host == address) address = null
     }
 }
 
@@ -49,9 +44,9 @@ internal class HidReconnectPolicy(
         bonded: Map<String, HidHostClass>,
         plugged: String?,
         nowMs: Long,
-        singleAttempt: Boolean = false,
     ): List<String> {
         rememberedHost?.let { if (it !in bonded) unbonded(it) }
+        retryHost?.let { return listOf(it) }
         val result = linkedSetOf<String>()
         rememberedHost?.takeUnless { pairing.excludes(it, nowMs) }?.let { result.add(it) }
         if (plugged != null && bonded[plugged]?.let { eligible(plugged, it, nowMs) } == true) {
@@ -63,22 +58,21 @@ internal class HidReconnectPolicy(
         for ((address, major) in bonded) {
             if (eligible(address, major, nowMs)) result.add(address)
         }
-        return if (singleAttempt) result.take(1) else result.toList()
+        return result.toList()
     }
 
     /** Every established link is accepted, including one from a host Pair PC stopped paging. */
     fun connected(address: String, bonded: Boolean = true) {
-        pairing.accepted(address)
         connectedHost = address
         retryStep = null
         if (bonded) remember(address) else if (address == rememberedHost) remember(null)
     }
 
     /** A failed page also reports DISCONNECTED. Only the loss of a live link starts a budget. */
-    fun disconnected(address: String): Boolean {
+    fun disconnected(address: String, nowMs: Long): Boolean {
         if (address != connectedHost) return false
         connectedHost = null
-        if (address != rememberedHost) return false
+        if (address != rememberedHost || pairing.excludes(address, nowMs)) return false
         retryStep = 0
         return true
     }
@@ -110,11 +104,10 @@ internal class HidReconnectPolicy(
     }
 
     /** Stop paging the current host during discoverability. The bond and incoming links are untouched. */
-    fun releaseForPairing(nowMs: Long, durationMs: Long): String? {
-        val previous = pairing.release(rememberedHost, nowMs, durationMs)
+    fun releaseForPairing(nowMs: Long, durationMs: Long, active: String? = connectedHost): String? {
+        pairing.release(rememberedHost, active, nowMs, durationMs)
         transportClosed()
-        remember(null)
-        return previous
+        return rememberedHost
     }
 
     private fun remember(address: String?) {

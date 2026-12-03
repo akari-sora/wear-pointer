@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,16 +44,27 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.ScrollAxisRange
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.scrollBy
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.verticalScrollAxisRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.wearpointer.PointerRuntime
+import dev.wearpointer.phone.PhoneInput
 import dev.wearpointer.phone.R
+import dev.wearpointer.phone.input.LeftButton
 import dev.wearpointer.phone.input.NotchCounter
+import dev.wearpointer.phone.input.PadRules
 import dev.wearpointer.phone.input.ScrollScale
+import dev.wearpointer.phone.input.TouchTravel
 import dev.wearpointer.phone.input.TouchUnits
 import dev.wearpointer.proto.Packets
 import kotlinx.coroutines.withTimeoutOrNull
@@ -76,6 +88,11 @@ private fun ClickPad(ui: PointerRuntime.UiState, modifier: Modifier) {
     var pressing by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
     var sliding by remember { mutableStateOf(false) }
+    // Held through TalkBack or Switch Access (long-click action), until released the same way.
+    // Read from the process-wide owner: a hold started before Settings (or a rotation) is still
+    // shown and can still be released when this pad is created again.
+    val holder by PhoneInput.leftButton.holderFlow.collectAsState()
+    val a11yHolding = holder == LeftButton.Source.ACCESSIBILITY
     val holdProgress = remember { Animatable(0f) }
     val view = LocalView.current
     val metrics = LocalContext.current.resources.displayMetrics
@@ -100,14 +117,15 @@ private fun ClickPad(ui: PointerRuntime.UiState, modifier: Modifier) {
 
     val stopped = ui.status == "Stopped"
     val shape = RoundedCornerShape(24.dp)
+    val held = dragging || a11yHolding
     val surface = when {
-        dragging -> SurfaceDrag
+        held -> SurfaceDrag
         ui.paused -> SurfacePaused
         pressing -> SurfaceElevated
         else -> SurfaceIdle
     }
     val border = when {
-        dragging -> AccentEmerald
+        held -> AccentEmerald
         ui.paused -> AccentAmber.copy(alpha = 0.65f)
         pressing -> BorderStrong
         else -> BorderSubtle
@@ -115,7 +133,7 @@ private fun ClickPad(ui: PointerRuntime.UiState, modifier: Modifier) {
     val title = stringResource(
         when {
             stopped -> R.string.pad_offline
-            dragging -> R.string.pad_drag
+            held -> R.string.pad_drag
             ui.paused -> R.string.pad_paused
             !ui.connected -> R.string.pad_standby
             touchMode -> R.string.pad_slide
@@ -125,6 +143,7 @@ private fun ClickPad(ui: PointerRuntime.UiState, modifier: Modifier) {
     val hint = stringResource(
         when {
             stopped -> R.string.hint_start
+            a11yHolding && !dragging -> R.string.hint_drag_a11y
             dragging -> if (touchMode) R.string.hint_drag_touch else R.string.hint_drag_release
             ui.paused -> if (ui.mode == PointerRuntime.Mode.ABSOLUTE) R.string.hint_paused_laser else R.string.hint_paused_clutch
             !ui.connected -> when (ui.role) {
@@ -138,18 +157,40 @@ private fun ClickPad(ui: PointerRuntime.UiState, modifier: Modifier) {
     )
     val reticle = when {
         stopped -> TextMuted
-        dragging || ui.connected -> AccentEmerald
+        held || ui.connected -> AccentEmerald
         ui.paused -> AccentAmber
         else -> TextSecondary
     }
     val description = stringResource(if (touchMode) R.string.pad_desc_touch else R.string.pad_desc_click)
+    val clickLabel = stringResource(R.string.a11y_left_click)
+    val holdLabel = stringResource(if (a11yHolding) R.string.a11y_drag_release else R.string.a11y_drag_hold)
+    val rightLabel = stringResource(R.string.btn_right)
+    val centerLabel = stringResource(R.string.btn_center)
+    val laser = ui.mode == PointerRuntime.Mode.ABSOLUTE
+    val toggleA11yHold = {
+        PhoneInput.leftButton.toggle(LeftButton.Source.ACCESSIBILITY, SystemClock.elapsedRealtimeNanos())
+    }
 
     Column(
         modifier = modifier
             .clip(shape)
             .background(surface)
-            .border(if (dragging) 1.5.dp else 1.dp, border, shape)
-            .semantics { contentDescription = description }
+            .border(if (held) 1.5.dp else 1.dp, border, shape)
+            .semantics {
+                contentDescription = description
+                // TalkBack and Switch Access cannot make the gestures: give them the same
+                // buttons as actions. Double tap clicks; double tap and hold holds the
+                // button (drag) until the same action again.
+                onClick(label = clickLabel) {
+                    PhoneInput.leftButton.click(SystemClock.elapsedRealtimeNanos())
+                }
+                onLongClick(label = holdLabel) { toggleA11yHold() }
+                customActions = buildList {
+                    add(CustomAccessibilityAction(rightLabel) { PointerRuntime.rightClick(); true })
+                    add(CustomAccessibilityAction(holdLabel) { toggleA11yHold() })
+                    if (laser) add(CustomAccessibilityAction(centerLabel) { PointerRuntime.center(); true })
+                }
+            }
             .pointerInput(touchMode, units) {
                 padGestures(
                     touchMode = touchMode,
@@ -176,7 +217,7 @@ private fun ClickPad(ui: PointerRuntime.UiState, modifier: Modifier) {
             drawLine(BorderStrong, Offset(cx, cy - reachR - ext), Offset(cx, cy - gap), stroke)
             drawLine(BorderStrong, Offset(cx, cy + gap), Offset(cx, cy + reachR + ext), stroke)
             val sweep = when {
-                dragging -> 360f
+                held -> 360f
                 pressing -> holdProgress.value * 360f
                 else -> 0f
             }
@@ -208,7 +249,7 @@ private fun ClickPad(ui: PointerRuntime.UiState, modifier: Modifier) {
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
             fontFamily = FontFamily.Monospace,
-            color = if (dragging) AccentEmerald else if (ui.paused) AccentAmber else TextPrimary,
+            color = if (held) AccentEmerald else if (ui.paused) AccentAmber else TextPrimary,
             maxLines = 1,
         )
         Text(
@@ -224,9 +265,12 @@ private fun ClickPad(ui: PointerRuntime.UiState, modifier: Modifier) {
 /**
  * One gesture on the pad. A touch that stays within the slop is a click on
  * release, or a drag lock after [Packets.HOLD_TO_DRAG_MS]. A second finger
- * before any slide or hold makes it a right click on release. In touchpad
- * mode, sliding moves the cursor (in millimetres of finger travel), and once
- * a drag is locked, sliding drags.
+ * before any slide or hold makes it a right click on release, if it stays a
+ * quick, still tap ([PadRules.twoFingerIsRightClick]). In touchpad mode,
+ * sliding moves the cursor (in millimetres of finger travel), and once a drag
+ * is locked, sliding drags. The left button goes through
+ * [PhoneInput.leftButton]: while a volume-key drag holds it, the pad neither
+ * clicks nor drags.
  */
 private suspend fun PointerInputScope.padGestures(
     touchMode: Boolean,
@@ -248,6 +292,9 @@ private suspend fun PointerInputScope.padGestures(
         var moved = false
         var holding = false
         var twoFinger = false
+        // Every finger's first position, and the farthest any of them travelled (lift included).
+        val travel = TouchTravel()
+        travel.track(down.id.value, down.position.x, down.position.y)
         try {
             while (true) {
                 val waitingForHold = !moved && !holding && !twoFinger
@@ -258,21 +305,32 @@ private suspend fun PointerInputScope.padGestures(
                     awaitPointerEvent()
                 }
                 if (event == null) {
+                    // The hold expired: drag, unless another source holds the button.
                     holding = true
-                    onDragging(true)
-                    haptic(HapticFeedbackConstants.LONG_PRESS)
-                    PointerRuntime.drag(down = true, eventNs = downNs)
+                    if (PhoneInput.leftButton.press(LeftButton.Source.PAD, downNs)) {
+                        onDragging(true)
+                        haptic(HapticFeedbackConstants.LONG_PRESS)
+                    }
                     continue
                 }
                 event.changes.forEach { it.consume() }
+                event.changes.forEach { change -> travel.track(change.id.value, change.position.x, change.position.y) }
                 if (event.changes.none { it.pressed }) {
                     if (!moved && !holding) {
                         if (twoFinger) {
+                            val upMs = event.changes.maxOf { it.uptimeMillis }
+                            if (PadRules.twoFingerIsRightClick(
+                                    maxTravelPx = travel.max,
+                                    slopPx = slopPx,
+                                    durationMs = upMs - down.uptimeMillis,
+                                    holdMs = Packets.HOLD_TO_DRAG_MS,
+                                )
+                            ) {
+                                haptic(HapticFeedbackConstants.KEYBOARD_TAP)
+                                PointerRuntime.rightClick()
+                            }
+                        } else if (PhoneInput.leftButton.click(downNs)) {
                             haptic(HapticFeedbackConstants.KEYBOARD_TAP)
-                            PointerRuntime.rightClick()
-                        } else {
-                            haptic(HapticFeedbackConstants.KEYBOARD_TAP)
-                            PointerRuntime.leftClick(downNs)
                         }
                     }
                     break
@@ -295,7 +353,8 @@ private suspend fun PointerInputScope.padGestures(
             }
         } finally {
             if (holding) {
-                PointerRuntime.drag(down = false, eventNs = SystemClock.elapsedRealtimeNanos() - 50_000_000L)
+                // A no-op unless the pad is the one holding the button.
+                PhoneInput.leftButton.release(LeftButton.Source.PAD, SystemClock.elapsedRealtimeNanos() - 50_000_000L)
             }
             if (touchMode) PointerRuntime.touchFinger(false)
             onDragging(false)
@@ -311,13 +370,29 @@ private fun ScrollStrip(modifier: Modifier) {
     val view = LocalView.current
     val notches = remember { NotchCounter() }
     val description = stringResource(R.string.scroll_desc)
+    val upLabel = stringResource(R.string.a11y_scroll_up)
+    val downLabel = stringResource(R.string.a11y_scroll_down)
     val shape = RoundedCornerShape(18.dp)
     Canvas(
         modifier = modifier
             .clip(shape)
             .background(SurfaceIdle)
             .border(1.dp, BorderSubtle, shape)
-            .semantics { contentDescription = description }
+            .semantics {
+                contentDescription = description
+                // The strip has no end, so it can always scroll both ways. An accessibility
+                // scroll moves the host page by A11Y_SCROLL_PX, in the direction a finger
+                // on the strip would ("down" = a finger moving up).
+                verticalScrollAxisRange = ScrollAxisRange(value = { 0.5f }, maxValue = { 1f })
+                scrollBy { _, y ->
+                    if (y != 0f) PointerRuntime.scrollBy(if (y > 0f) A11Y_SCROLL_PX else -A11Y_SCROLL_PX)
+                    true
+                }
+                customActions = listOf(
+                    CustomAccessibilityAction(upLabel) { PointerRuntime.scrollBy(-A11Y_SCROLL_PX); true },
+                    CustomAccessibilityAction(downLabel) { PointerRuntime.scrollBy(A11Y_SCROLL_PX); true },
+                )
+            }
             .pointerInput(Unit) {
                 detectVerticalDragGestures(
                     onDragStart = { notches.reset() },
@@ -362,3 +437,6 @@ private fun ScrollStrip(modifier: Modifier) {
 
 /** Finger travel before a touch counts as a slide rather than a tap or hold. */
 private const val TOUCH_SLOP_DP = 8f
+
+/** One accessibility scroll step: three bezel notches. */
+private const val A11Y_SCROLL_PX = 3 * ScrollScale.NOTCH_PX

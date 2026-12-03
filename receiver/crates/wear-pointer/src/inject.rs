@@ -16,9 +16,12 @@
 //!   A release that fails stays pending and is sent again before the next
 //!   action and every [`RELEASE_RETRY_S`] until the OS takes it, so a failed
 //!   "up" never leaves a button pressed on the OS side once injection works
-//!   again. While such a release is still pending, moves and scrolls are held
-//!   back (dropped and counted): the OS still holds the button, so a move would
-//!   drag with a button the user let go of. A new press is still tried. A press
+//!   again. While such a release is still pending, moves, scrolls and new
+//!   presses are held back (dropped and counted): the OS still holds the
+//!   button, so a move would drag with a button the user let go of, and a press
+//!   means nothing while it is held. The latest held-back move is kept and sent
+//!   as soon as the release lands, before anything else, so the next click does
+//!   not land where the pointer was when injection stopped working. A press
 //!   that failed is not replayed: pressing later, somewhere else, would start a
 //!   drag nobody asked for.
 //! - Recovery depends on the backend:
@@ -95,9 +98,13 @@ pub struct InjectGuard {
     dead_since_s: Option<f64>,
     last_reopen_try_s: f64,
     dropped_while_dead: u64,
-    /// Moves and scrolls dropped because a release was still pending, not yet
-    /// reported in a summary or recovery line.
+    /// Moves, scrolls and presses dropped because a release was still pending,
+    /// not yet reported in a summary or recovery line.
     held_back: u64,
+    /// The latest move target held back while a release was pending (or that
+    /// failed when it was sent afterwards). It goes out before the next action
+    /// that depends on where the pointer is.
+    held_move: Option<(f64, f64)>,
 }
 
 impl InjectGuard {
@@ -116,6 +123,7 @@ impl InjectGuard {
             last_reopen_try_s: f64::NEG_INFINITY,
             dropped_while_dead: 0,
             held_back: 0,
+            held_move: None,
         }
     }
 
@@ -134,18 +142,40 @@ impl InjectGuard {
         }
         // A release the OS has not taken goes first: otherwise a move after an
         // unlock would drag with a button the user let go of long ago.
+        let mut still_pending = false;
         if self.release_pending.contains(&true) {
             self.retry_releases(backend, now_s, log);
-            // Still pending: the OS holds the button. A move or scroll now would
-            // drag with it, so it waits; a new press is still tried.
-            if self.release_pending.contains(&true)
+            still_pending = self.release_pending.contains(&true);
+        }
+        if still_pending {
+            // The OS holds the button. A move or scroll now would drag with it,
+            // and a press means nothing while it is held: they wait. The latest
+            // move target is kept for when the release lands. Trying a release
+            // is always safe, so it goes on below.
+            match action {
+                CursorAction::Move { x, y } => {
+                    self.held_move = Some((x, y));
+                    self.hold_back(now_s, log);
+                    return;
+                }
+                CursorAction::Scroll { .. } | CursorAction::Button { down: true, .. } => {
+                    self.hold_back(now_s, log);
+                    return;
+                }
+                CursorAction::Button { down: false, .. } => {}
+            }
+        } else if self.held_move.is_some() {
+            if matches!(action, CursorAction::Move { .. }) {
+                // A newer target replaces the held one.
+                self.held_move = None;
+            } else if !self.flush_held_move(backend, now_s, log)
                 && matches!(
                     action,
-                    CursorAction::Move { .. } | CursorAction::Scroll { .. }
+                    CursorAction::Scroll { .. } | CursorAction::Button { down: true, .. }
                 )
             {
-                self.held_back += 1;
-                self.maybe_summary(now_s, log);
+                // Never press or scroll where the pointer was before.
+                self.hold_back(now_s, log);
                 return;
             }
         }
@@ -199,10 +229,18 @@ impl InjectGuard {
             }
             return Health::Fine;
         }
-        if self.release_pending.contains(&true)
-            && now_s - self.last_release_try_s >= RELEASE_RETRY_S
-        {
-            self.retry_releases(backend, now_s, log);
+        let due = now_s - self.last_release_try_s >= RELEASE_RETRY_S;
+        if self.release_pending.contains(&true) {
+            if due {
+                self.retry_releases(backend, now_s, log);
+                if !self.release_pending.contains(&true) {
+                    // The release landed: the pointer goes where it was last aimed.
+                    self.flush_held_move(backend, now_s, log);
+                }
+            }
+        } else if self.held_move.is_some() && due {
+            self.last_release_try_s = now_s;
+            self.flush_held_move(backend, now_s, log);
         }
         self.maybe_summary(now_s, log);
         if self.recovery == Recovery::Reopen {
@@ -230,11 +268,16 @@ impl InjectGuard {
         let dead_for = self.dead_since_s.map(|s| now_s - s).unwrap_or(0.0);
         log(format!(
             "wear-pointer: cursor backend reopened after {dead_for:.1} s; {} action(s) were dropped meanwhile",
-            self.dropped_while_dead
+            self.dropped_while_dead + self.held_back
         ));
+        // A fresh start: the counts above are reported, and the engine resyncs
+        // the cursor on the new backend, so nothing old is replayed.
         self.failing_since_s = None;
         self.stretch_failures = 0;
         self.unreported = 0;
+        self.held_back = 0;
+        self.held_move = None;
+        self.last_summary_s = now_s;
         self.os_down = [false; 2];
         self.release_pending = [false; 2];
         self.dead_since_s = None;
@@ -292,6 +335,34 @@ impl InjectGuard {
         }
     }
 
+    fn hold_back(&mut self, now_s: f64, log: &mut dyn FnMut(String)) {
+        self.held_back += 1;
+        self.maybe_summary(now_s, log);
+    }
+
+    /// Sends the held-back move target. True when there was none or it went out.
+    fn flush_held_move(
+        &mut self,
+        backend: &mut dyn PointerBackend,
+        now_s: f64,
+        log: &mut dyn FnMut(String),
+    ) -> bool {
+        let Some((x, y)) = self.held_move else {
+            return true;
+        };
+        match backend.motion_absolute(x, y) {
+            Ok(()) => {
+                self.held_move = None;
+                self.note_success(now_s, log);
+                true
+            }
+            Err(err) => {
+                self.note_failure("move (held back)", &err, now_s, log);
+                false
+            }
+        }
+    }
+
     fn note_success(&mut self, now_s: f64, log: &mut dyn FnMut(String)) {
         if let Some(since) = self.failing_since_s.take() {
             let held = self.take_held_back_note();
@@ -305,14 +376,14 @@ impl InjectGuard {
         }
     }
 
-    /// "; N move(s) or scroll(s) were held back ..." for a log line, once.
+    /// "; N move(s), scroll(s) or press(es) were held back ..." for a log line, once.
     fn take_held_back_note(&mut self) -> String {
         let held = std::mem::take(&mut self.held_back);
         if held == 0 {
             String::new()
         } else {
             format!(
-                "; {held} move(s) or scroll(s) were held back until a button release went through"
+                "; {held} move(s), scroll(s) or press(es) were held back until a button release went through"
             )
         }
     }
@@ -343,7 +414,8 @@ impl InjectGuard {
     }
 
     fn maybe_summary(&mut self, now_s: f64, log: &mut dyn FnMut(String)) {
-        if (self.unreported > 0 || self.held_back > 0)
+        if self.failing_since_s.is_some()
+            && (self.unreported > 0 || self.held_back > 0)
             && now_s - self.last_summary_s >= SUMMARY_EVERY_S
         {
             let span = now_s - self.last_summary_s;
@@ -384,13 +456,14 @@ mod tests {
     use wear_pointer_core::Screen;
 
     /// Fails `fail_next` calls (or every call while `fail_always`), then works.
-    /// `sent` holds what the OS would have seen.
+    /// `sent` holds what the OS would have seen, `tried` every call made.
     #[derive(Default)]
     struct FakeBackend {
         fail_next: u32,
         fail_always: bool,
         attempts: u32,
         sent: Vec<String>,
+        tried: Vec<String>,
     }
 
     impl FakeBackend {
@@ -403,6 +476,7 @@ mod tests {
 
         fn attempt(&mut self, what: String) -> Result<()> {
             self.attempts += 1;
+            self.tried.push(what.clone());
             if self.fail_always {
                 return Err(anyhow!("SendInput failed"));
             }
@@ -574,7 +648,7 @@ mod tests {
             .find(|l| l.contains("works again"))
             .expect("recovery line");
         assert!(
-            recovered.contains("40 move(s) or scroll(s) were held back"),
+            recovered.contains("40 move(s), scroll(s) or press(es) were held back"),
             "{recovered}"
         );
     }
@@ -597,13 +671,17 @@ mod tests {
             .find(|l| l.contains("still failing"))
             .expect("summary after SUMMARY_EVERY_S");
         assert!(
-            summary.contains("move(s) or scroll(s) were held back"),
+            summary.contains("move(s), scroll(s) or press(es) were held back"),
             "{summary}"
         );
     }
 
+    fn at(x: f64, y: f64) -> CursorAction {
+        CursorAction::Move { x, y }
+    }
+
     #[test]
-    fn a_new_press_is_still_tried_while_a_release_is_pending() {
+    fn a_new_press_waits_while_a_release_is_pending() {
         let mut backend = FakeBackend::default();
         let mut guard = InjectGuard::new(Recovery::Wait);
         let mut log = |_l: String| {};
@@ -611,11 +689,201 @@ mod tests {
         backend.fail_next = 2; // the release, then its retry
         guard.apply(&mut backend, btn(Button::Left, false), 0.1, &mut log);
         guard.apply(&mut backend, btn(Button::Left, true), 0.2, &mut log);
-        // The OS never saw the release; the new press goes through and the
-        // button is simply held for the new drag.
-        assert_eq!(backend.sent, vec!["Left down", "Left down"]);
+        // The OS still holds the button: the press is held back, not tried.
+        assert_eq!(backend.sent, vec!["Left down"]);
+        assert_eq!(
+            backend.tried.iter().filter(|t| *t == "Left down").count(),
+            1
+        );
+        // The release lands before the next move.
         guard.apply(&mut backend, mv(3.0), 0.3, &mut log);
-        assert_eq!(backend.sent, vec!["Left down", "Left down", "move 3,0"]);
+        assert_eq!(backend.sent, vec!["Left down", "Left up", "move 3,0"]);
+    }
+
+    #[test]
+    fn a_click_after_a_failed_release_lands_where_it_was_aimed() {
+        // Round-2 review N2: the positioning move of the next click met a failing
+        // retry and was dropped; the press then found injection working again
+        // and clicked where the pointer had been.
+        let mut backend = FakeBackend::default();
+        let mut guard = InjectGuard::new(Recovery::Wait);
+        let mut log = |_l: String| {};
+        guard.apply(&mut backend, at(10.0, 10.0), 0.0, &mut log);
+        guard.apply(&mut backend, btn(Button::Left, true), 0.0, &mut log);
+        backend.fail_always = true; // locked while dragging: the release fails
+        guard.apply(&mut backend, btn(Button::Left, false), 0.1, &mut log);
+        guard.apply(&mut backend, at(960.0, 540.0), 0.2, &mut log);
+        backend.fail_always = false; // unlocked between the move and the press
+        guard.apply(&mut backend, btn(Button::Left, true), 0.21, &mut log);
+        guard.apply(&mut backend, btn(Button::Left, false), 0.3, &mut log);
+        assert_eq!(
+            backend.sent,
+            vec![
+                "move 10,10",
+                "Left down",
+                "Left up",
+                "move 960,540",
+                "Left down",
+                "Left up"
+            ]
+        );
+    }
+
+    #[test]
+    fn nothing_is_pressed_while_the_os_still_holds_a_released_button() {
+        let mut backend = FakeBackend::default();
+        let mut guard = InjectGuard::new(Recovery::Wait);
+        let lines = RefCell::new(Vec::<String>::new());
+        let mut log = |l: String| lines.borrow_mut().push(l);
+        guard.apply(&mut backend, at(10.0, 10.0), 0.0, &mut log);
+        guard.apply(&mut backend, btn(Button::Left, true), 0.0, &mut log);
+        backend.fail_always = true;
+        guard.apply(&mut backend, btn(Button::Left, false), 0.1, &mut log);
+        let tried_before = backend.tried.len();
+        // A whole click while the release still fails.
+        guard.apply(&mut backend, at(960.0, 540.0), 0.2, &mut log);
+        guard.apply(&mut backend, btn(Button::Left, true), 0.21, &mut log);
+        guard.apply(&mut backend, btn(Button::Left, false), 0.3, &mut log);
+        assert!(
+            backend.tried[tried_before..].iter().all(|t| t == "Left up"),
+            "only releases were tried: {:?}",
+            &backend.tried[tried_before..]
+        );
+        assert_eq!(backend.sent, vec!["move 10,10", "Left down"]);
+        // Unlocked: the release lands on the next poll and the pointer goes
+        // where it was last aimed. The held-back press is not replayed.
+        backend.fail_always = false;
+        assert_eq!(guard.poll(&mut backend, 1.0, &mut log), Health::Fine);
+        assert_eq!(
+            backend.sent,
+            vec!["move 10,10", "Left down", "Left up", "move 960,540"]
+        );
+        // The next click lands at the target.
+        guard.apply(&mut backend, btn(Button::Left, true), 1.1, &mut log);
+        guard.apply(&mut backend, btn(Button::Left, false), 1.2, &mut log);
+        assert_eq!(
+            backend.sent[4..].to_vec(),
+            vec!["Left down".to_string(), "Left up".to_string()]
+        );
+        let lines = lines.borrow();
+        let recovered = lines
+            .iter()
+            .find(|l| l.contains("works again"))
+            .expect("recovery line");
+        assert!(
+            recovered.contains("2 move(s), scroll(s) or press(es) were held back"),
+            "{recovered}"
+        );
+    }
+
+    #[test]
+    fn a_held_move_that_fails_keeps_the_press_waiting() {
+        // The release lands but the held-back move does not: still no press at
+        // the old position.
+        let mut backend = FakeBackend::default();
+        let mut guard = InjectGuard::new(Recovery::Wait);
+        let mut log = |_l: String| {};
+        guard.apply(&mut backend, at(10.0, 10.0), 0.0, &mut log);
+        guard.apply(&mut backend, btn(Button::Left, true), 0.0, &mut log);
+        backend.fail_always = true;
+        guard.apply(&mut backend, btn(Button::Left, false), 0.1, &mut log);
+        guard.apply(&mut backend, at(960.0, 540.0), 0.2, &mut log);
+        backend.fail_always = false;
+        // The release retry works, the held move fails (the second call), the
+        // press waits.
+        struct Script<'a> {
+            inner: &'a mut FakeBackend,
+            fail_call: u32,
+            call: u32,
+        }
+        impl PointerBackend for Script<'_> {
+            fn motion_absolute(&mut self, x: f64, y: f64) -> Result<()> {
+                self.call += 1;
+                if self.call == self.fail_call {
+                    self.inner.tried.push(format!("move {x:.0},{y:.0}"));
+                    return Err(anyhow!("move failed"));
+                }
+                self.inner.motion_absolute(x, y)
+            }
+            fn button(&mut self, button: Button, down: bool) -> Result<()> {
+                self.call += 1;
+                self.inner.button(button, down)
+            }
+            fn scroll(&mut self, delta_px: i32) -> Result<()> {
+                self.call += 1;
+                self.inner.scroll(delta_px)
+            }
+            fn screen(&self) -> Screen {
+                self.inner.screen()
+            }
+        }
+        {
+            let mut script = Script {
+                inner: &mut backend,
+                fail_call: 2,
+                call: 0,
+            };
+            guard.apply(&mut script, btn(Button::Left, true), 0.21, &mut log);
+            assert_eq!(
+                script.call, 2,
+                "release retry, then the held move; no press"
+            );
+        }
+        assert_eq!(backend.sent, vec!["move 10,10", "Left down", "Left up"]);
+        // Next time it works: the move goes first, then the press.
+        guard.apply(&mut backend, btn(Button::Left, true), 0.3, &mut log);
+        assert_eq!(
+            backend.sent,
+            vec![
+                "move 10,10",
+                "Left down",
+                "Left up",
+                "move 960,540",
+                "Left down"
+            ]
+        );
+    }
+
+    #[test]
+    fn no_stale_still_failing_line_after_a_reopen() {
+        // Round-2 review N6: moves held back before the backend died were
+        // reported as "still failing" after the new backend worked fine.
+        let mut backend = FakeBackend::default();
+        let mut guard = InjectGuard::new(Recovery::Reopen);
+        let lines = RefCell::new(Vec::<String>::new());
+        let mut log = |l: String| lines.borrow_mut().push(l);
+        guard.apply(&mut backend, btn(Button::Left, true), 0.0, &mut log);
+        backend.fail_always = true; // compositor gone mid-drag
+        guard.apply(&mut backend, btn(Button::Left, false), 0.0, &mut log);
+        let mut now = 0.0;
+        loop {
+            now += 0.1;
+            guard.apply(&mut backend, mv(now * 10.0), now, &mut log);
+            if guard.poll(&mut backend, now, &mut log) == Health::ReopenDue {
+                break;
+            }
+            assert!(now < 10.0, "never declared dead");
+        }
+        guard.reopened(now, &mut log);
+        let before = lines.borrow().len();
+        let mut fresh = FakeBackend::default();
+        for i in 1..=100 {
+            let t = now + f64::from(i) * 0.1;
+            guard.apply(&mut fresh, mv(f64::from(i)), t, &mut log);
+            assert_eq!(guard.poll(&mut fresh, t, &mut log), Health::Fine);
+        }
+        assert_eq!(fresh.sent.len(), 100, "every move reached the new backend");
+        let lines = lines.borrow();
+        assert!(
+            lines[before..].is_empty(),
+            "nothing to report after a clean reopen: {:?}",
+            &lines[before..]
+        );
+        assert!(
+            lines[before - 1].contains("reopened after"),
+            "{}",
+            lines[before - 1]
+        );
     }
 
     #[test]

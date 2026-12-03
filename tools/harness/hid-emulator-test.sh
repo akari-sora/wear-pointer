@@ -130,9 +130,10 @@ start_emu $HOST_AVD $HOST_PORT || { print -r -- "RESULT emulator=FAIL (port $HOS
 wait_boot $WATCH_PORT && wait_boot $HOST_PORT || { print -r -- "RESULT boot=FAIL"; exit 1; }
 
 log "install $APK"
-out=$(w install -r -g "$APK" 2>&1 | tr -d '\r' | tail -1)
-log "install: $out"
-if [[ "$out" != Success* ]]; then print -r -- "RESULT install=FAIL ($out)"; exit 1; fi
+out=$(w install -r -g "$APK" 2>&1 | tr -d '\r'); st=$?
+out=${out##*$'\n'}
+log "install: $out (exit $st)"
+if (( st != 0 )) || [[ "$out" != Success* ]]; then print -r -- "RESULT install=FAIL ($out, exit $st)"; exit 1; fi
 w shell am force-stop dev.wearpointer
 # Set role and mode without dropping other keys (a remembered host, for example).
 cur=$(w shell "run-as dev.wearpointer cat shared_prefs/wear-pointer.xml" 2>/dev/null)

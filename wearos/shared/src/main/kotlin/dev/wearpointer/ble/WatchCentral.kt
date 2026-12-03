@@ -19,6 +19,25 @@ import android.os.ParcelUuid
 import android.util.Log
 import dev.wearpointer.proto.Packets
 
+/** A late callback can only finish the GATT it belongs to. */
+internal class WatchCentralGattLifecycle<T : Any>(
+    private val disconnect: (T) -> Unit,
+    private val close: (T) -> Unit,
+    private val ended: (String?) -> Unit,
+    private val scan: () -> Unit,
+) {
+    var current: T? = null
+
+    fun finish(gatt: T, failure: String?, running: Boolean) {
+        if (current !== gatt) return
+        current = null
+        if (failure != null) disconnect(gatt)
+        close(gatt)
+        ended(failure)
+        if (running) scan()
+    }
+}
+
 /**
  * Watch as GATT central. Used when the watch cannot advertise. The desktop
  * must be the peripheral (WatchPointer's direction). That desktop role is
@@ -34,25 +53,48 @@ class WatchCentral(
     private val handler: Handler,
     private val listener: LinkListener,
 ) : PointerTransport {
-    private var gatt: BluetoothGatt? = null
     private var pointerChar: BluetoothGattCharacteristic? = null
     private var scanning = false
-    private var running = false
+    @Volatile private var running = false
     private val queue = OutboundQueue()
     private var retryPacket: ByteArray? = null
     private val writeTimeout = Runnable { onWriteTimeout() }
     private val retryRunnable = Runnable { retryNow() }
     private var connected = false
 
+    @SuppressLint("MissingPermission")
+    private val gattLifecycle = WatchCentralGattLifecycle<BluetoothGatt>(
+        disconnect = { gatt ->
+            runCatching { gatt.disconnect() }
+                .onFailure { Log.w(TAG, "disconnect failed", it) }
+        },
+        close = { gatt ->
+            runCatching { gatt.close() }
+                .onFailure { Log.w(TAG, "close failed", it) }
+        },
+        ended = { reason ->
+            connected = false
+            pointerChar = null
+            resetFlight()
+            if (running) {
+                listener.onConnectionChanged(false)
+                if (reason != null) listener.onLinkFailed(reason) else listener.onStatus("Scanning for desktop")
+            }
+        },
+        scan = ::startScan,
+    )
+
     override val ready: Boolean
         get() = connected && pointerChar != null
 
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
-            if (!running || gatt != null) return
-            stopScan()
-            listener.onStatus("Connecting")
-            connect(result.device)
+            handler.post {
+                if (!running || !scanning || gattLifecycle.current != null) return@post
+                stopScan()
+                listener.onStatus("Connecting")
+                connect(result.device)
+            }
         }
 
         override fun onScanFailed(errorCode: Int) {
@@ -64,18 +106,16 @@ class WatchCentral(
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             handler.post {
+                if (!running || gattLifecycle.current !== gatt) return@post
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
                     Log.i(TAG, "connected ${gatt.device.address}")
                     gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
-                    gatt.discoverServices()
+                    if (!gatt.discoverServices()) {
+                        endLink(gatt, "service discovery request rejected")
+                    }
                 } else {
                     Log.i(TAG, "disconnected status=$status")
-                    tearDownGatt()
-                    listener.onConnectionChanged(false)
-                    if (running) {
-                        listener.onStatus("Scanning for desktop")
-                        startScan()
-                    }
+                    endLink(gatt)
                 }
             }
         }
@@ -83,14 +123,15 @@ class WatchCentral(
         @SuppressLint("MissingPermission")
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
             handler.post {
+                if (!running || gattLifecycle.current !== gatt) return@post
                 if (status != BluetoothGatt.GATT_SUCCESS) {
-                    listener.onStatus("service discovery failed ($status)")
+                    endLink(gatt, "service discovery failed ($status)")
                     return@post
                 }
                 val service = gatt.getService(Packets.SERVICE_UUID)
                 val pointer = service?.getCharacteristic(Packets.POINTER_UUID)
                 if (pointer == null) {
-                    listener.onStatus("desktop is missing the pointer characteristic")
+                    endLink(gatt, "desktop is missing the pointer characteristic")
                     return@post
                 }
                 pointerChar = pointer
@@ -114,8 +155,9 @@ class WatchCentral(
             characteristic: BluetoothGattCharacteristic,
             status: Int,
         ) {
-            if (characteristic.uuid != Packets.POINTER_UUID) return
             handler.post {
+                if (!running || gattLifecycle.current !== gatt) return@post
+                if (characteristic.uuid != Packets.POINTER_UUID) return@post
                 if (!queue.isBusy()) return@post
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     Log.w(TAG, "write status $status")
@@ -142,7 +184,7 @@ class WatchCentral(
 
     @SuppressLint("MissingPermission")
     private fun startScan() {
-        if (scanning) return
+        if (!running || scanning) return
         val scanner = context.getSystemService(BluetoothManager::class.java)
             ?.adapter
             ?.bluetoothLeScanner
@@ -168,7 +210,7 @@ class WatchCentral(
 
     @SuppressLint("MissingPermission")
     private fun connect(device: BluetoothDevice) {
-        gatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+        gattLifecycle.current = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
     }
 
     /** Called on [handler] by the runtime. */
@@ -199,7 +241,7 @@ class WatchCentral(
 
     @SuppressLint("MissingPermission")
     private fun writeNow(packet: ByteArray) {
-        val gatt = gatt
+        val gatt = gattLifecycle.current
         val characteristic = pointerChar
         if (gatt == null || characteristic == null) {
             dispatch(queue.onApiRejected(retryable = false))
@@ -234,7 +276,7 @@ class WatchCentral(
         resetFlight()
         connected = false
         // onConnectionStateChange(DISCONNECTED) tears down and rescans.
-        gatt?.disconnect()
+        gattLifecycle.current?.disconnect()
     }
 
     private fun resetFlight() {
@@ -253,20 +295,15 @@ class WatchCentral(
         return SendCounters(raw.accepted, raw.completed, raw.rejected, raw.coalesced)
     }
 
-    @SuppressLint("MissingPermission")
-    private fun tearDownGatt() {
-        connected = false
-        pointerChar = null
-        resetFlight()
-        gatt?.close()
-        gatt = null
+    private fun endLink(gatt: BluetoothGatt, failure: String? = null) {
+        gattLifecycle.finish(gatt, failure, running)
     }
 
     override fun stop() {
-        val block = {
-            running = false
+        running = false
+        val block: () -> Unit = {
             stopScan()
-            tearDownGatt()
+            gattLifecycle.current?.let { endLink(it) }
         }
         if (handler.looper.isCurrentThread) block() else handler.post(block)
     }

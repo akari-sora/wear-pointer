@@ -253,6 +253,34 @@ class HidMotionEngineTest {
     }
 
     @Test
+    fun pauseReleasesTheWatchDragOnceEvenIfTheFingerLiftsAfterResume() {
+        val down = HidReport(1, 0, 0, 0, buttonEvent = true)
+        val up = HidReport(0, 0, 0, 0, buttonEvent = true)
+        for (resumeBeforeLift in listOf(false, true)) {
+            val engine = HidMotionEngine()
+            assertEquals(listOf(down), engine.process(Packets.drag(0, 100L, down = true)))
+            assertEquals(listOf(up), engine.process(Packets.pause(1, 200L, paused = true)))
+            assertEquals(0, engine.currentReportBytes()[0].toInt())
+            assertTrue(engine.process(Packets.pause(2, 300L, paused = true)).isEmpty())
+            if (resumeBeforeLift) assertTrue(engine.process(Packets.pause(3, 400L, paused = false)).isEmpty())
+            assertTrue(engine.process(Packets.drag(4, 500L, down = false)).isEmpty())
+            engine.process(Packets.pause(5, 600L, paused = false))
+            assertEquals(listOf(down), engine.process(Packets.drag(6, 700L, down = true)))
+        }
+    }
+
+    @Test
+    fun aNewHoldWhilePausedClicksOnceAndOrdinaryTapsStillClick() {
+        val engine = HidMotionEngine()
+        val click = listOf(HidReport(1, 0, 0, 0, buttonEvent = true), HidReport(0, 0, 0, 0, buttonEvent = true))
+        assertTrue(engine.process(Packets.pause(0, 100L, paused = true)).isEmpty())
+        assertEquals(click, engine.process(Packets.drag(1, 200L, down = true)))
+        assertEquals(0, engine.heldButtons)
+        assertTrue(engine.process(Packets.drag(2, 300L, down = false)).isEmpty())
+        assertEquals(click, engine.process(Packets.leftClick(3, 400L)))
+    }
+
+    @Test
     fun buttonStateMachinePreservesDragAcrossMovesRightClickAndResetLink() {
         val engine = HidMotionEngine(initialMode = Packets.MODE_AIR, initialDpi = 1600)
 

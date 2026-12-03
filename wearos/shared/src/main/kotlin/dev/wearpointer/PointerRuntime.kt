@@ -106,6 +106,7 @@ object PointerRuntime : SensorEventListener, LinkListener {
     private var sensorManager: SensorManager? = null
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
+    @Volatile private var session: Session? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var transport: PointerTransport? = null
     private val tracker = AimTracker()
@@ -148,19 +149,51 @@ object PointerRuntime : SensorEventListener, LinkListener {
         appContext = app
         val thread = HandlerThread("wear-pointer").also { it.start() }
         this.thread = thread
-        handler = Handler(thread.looper)
+        val runtimeHandler = Handler(thread.looper)
+        handler = runtimeHandler
         sensorManager = app.getSystemService(SensorManager::class.java)
-        holdWakeLock()
         val role = loadRole(app)
         val dpi = loadDpi(app)
         val mode = loadMode(app)
         _state.update { it.copy(role = role, dpi = dpi, mode = mode, bluetoothGranted = hasPermissions(app)) }
-        handler?.post {
+        startSession(role, runtimeHandler::post, ::switchTransport) {
+            holdWakeLock()
             startSensors()
-            openTransport(role)
         }
         registerDebugReceiver(app)
         started = true
+    }
+
+    internal class Session(
+        private val enqueue: (Runnable) -> Unit,
+        private val switchTransport: (Role) -> Unit,
+    ) {
+        fun switchRole(role: Role) = post { switchTransport(role) }
+
+        fun post(work: () -> Unit) = enqueue(Runnable { runIfCurrent(work) })
+
+        fun runIfCurrent(work: () -> Unit) {
+            // Teardown and resource acquisition cannot interleave after this identity check.
+            synchronized(PointerRuntime) {
+                if (session === this) work()
+            }
+        }
+    }
+
+    @Synchronized
+    internal fun startSession(
+        role: Role,
+        enqueue: (Runnable) -> Unit,
+        switchTransport: (Role) -> Unit,
+        startInputs: () -> Unit,
+    ): Session {
+        val next = Session(enqueue, switchTransport)
+        session = next
+        next.post {
+            startInputs()
+            switchTransport(role)
+        }
+        return next
     }
 
     /**
@@ -173,7 +206,7 @@ object PointerRuntime : SensorEventListener, LinkListener {
         if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) return
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context, intent: Intent) {
-                handler?.post { transport?.dropLinkForTest("debug drop") }
+                session?.post { transport?.dropLinkForTest("debug drop") }
             }
         }
         context.registerReceiver(receiver, IntentFilter(ACTION_DEBUG_DROP_LINK), Context.RECEIVER_EXPORTED)
@@ -187,21 +220,19 @@ object PointerRuntime : SensorEventListener, LinkListener {
             .putString(KEY_ROLE, role.name)
             .apply()
         _state.update { it.copy(role = role, peripheralUnsupported = false, connected = false) }
-        handler?.post {
-            transport?.stop()
-            transport = null
-            if (started) {
-                openTransport(role)
-            } else {
-                _state.update { it.copy(status = "Stopped") }
-            }
-        }
+        session?.switchRole(role)
+    }
+
+    private fun switchTransport(role: Role) {
+        transport?.stop()
+        transport = null
+        openTransport(role)
     }
 
     /** Release the previous HID host and ask Android for a two-minute discoverability window. */
     @SuppressLint("MissingPermission")
     fun requestPairable(context: Context) {
-        val runtimeHandler = handler
+        val activeSession = session
         val release = Runnable {
             val durationMs = DISCOVERABLE_DURATION_SEC * 1_000L
             val hid = transport as? HidMouseTransport
@@ -211,7 +242,7 @@ object PointerRuntime : SensorEventListener, LinkListener {
                 hidReconnectPolicy(context).releaseForPairing(SystemClock.elapsedRealtime(), durationMs)
             }
         }
-        if (runtimeHandler == null) release.run() else runtimeHandler.post(release)
+        if (activeSession == null) release.run() else activeSession.post { release.run() }
         val discoverable = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).apply {
             putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, DISCOVERABLE_DURATION_SEC)
             if (context !is Activity) {
@@ -220,7 +251,7 @@ object PointerRuntime : SensorEventListener, LinkListener {
         }
         try {
             context.startActivity(discoverable)
-            if (runtimeHandler != null) onStatus("Discoverable for 2 min")
+            if (activeSession != null) onStatus("Discoverable for 2 min")
         } catch (err: Exception) {
             Log.w(TAG, "ACTION_REQUEST_DISCOVERABLE unavailable; opening BT settings", err)
             runCatching {
@@ -231,7 +262,7 @@ object PointerRuntime : SensorEventListener, LinkListener {
                 }
                 context.startActivity(btSettings)
             }.onFailure {
-                if (runtimeHandler != null) onStatus("Pair watch in PC Bluetooth")
+                if (activeSession != null) onStatus("Pair watch in PC Bluetooth")
             }
         }
     }
@@ -245,7 +276,7 @@ object PointerRuntime : SensorEventListener, LinkListener {
             ?.apply()
         _state.update { it.copy(dpi = clamped) }
         Log.i(TAG, "dpi=$clamped")
-        handler?.post {
+        session?.post {
             if (transport?.ready == true) {
                 sendSensitivity(clamped)
             }
@@ -259,7 +290,7 @@ object PointerRuntime : SensorEventListener, LinkListener {
             ?.apply()
         _state.update { it.copy(mode = mode) }
         Log.i(TAG, "mode=${mode.name}")
-        handler?.post {
+        session?.post {
             touchDown = false
             if (transport?.ready == true) sendMode(mode)
         }
@@ -291,7 +322,7 @@ object PointerRuntime : SensorEventListener, LinkListener {
      * by the active-path check in [onSensorChanged].
      */
     fun togglePause() {
-        handler?.post {
+        session?.post {
             paused = !paused
             if (paused) {
                 releaseWakeLock()
@@ -354,6 +385,7 @@ object PointerRuntime : SensorEventListener, LinkListener {
 
     @Synchronized
     fun teardown() {
+        session = null
         // Every stop path runs through here: the app's Stop (stop()) and both
         // apps' notification Stop, which call teardown() from their service.
         userStopped = true
@@ -398,7 +430,7 @@ object PointerRuntime : SensorEventListener, LinkListener {
     }
 
     fun center() {
-        handler?.post {
+        session?.post {
             tracker.center()
             // Center is a calibration boundary: the queue drops aims still waiting.
             send(Packets.center(0, nowUs()), reliable = true)
@@ -414,25 +446,25 @@ object PointerRuntime : SensorEventListener, LinkListener {
 
     fun rightClick() {
         val down = SystemClock.elapsedRealtimeNanos() - 120_000_000L
-        handler?.post {
+        session?.post {
             send(Packets.rightClick(0, nanosToUs(down)), reliable = true)
         }
     }
 
     fun leftClick(downNs: Long) {
-        handler?.post {
+        session?.post {
             send(Packets.leftClick(0, nanosToUs(downNs)), reliable = true)
         }
     }
 
     fun drag(down: Boolean, eventNs: Long) {
-        handler?.post {
+        session?.post {
             send(Packets.drag(0, nanosToUs(eventNs), down), reliable = true)
         }
     }
 
     fun scrollBy(pixels: Float) {
-        handler?.post {
+        session?.post {
             pendingScroll += pixels.toDouble()
             val whole = pendingScroll.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
             if (whole == 0) return@post
@@ -486,8 +518,9 @@ object PointerRuntime : SensorEventListener, LinkListener {
         Log.i(TAG, "sensors registered at ${1_000_000 / SAMPLE_US} Hz request")
     }
 
+    @Synchronized
     override fun onSensorChanged(event: SensorEvent) {
-        if (!started) return
+        if (!started || handler?.looper?.isCurrentThread != true) return
         when (event.sensor.type) {
             Sensor.TYPE_GRAVITY -> {
                 gravity[0] = event.values[0]
@@ -612,12 +645,7 @@ object PointerRuntime : SensorEventListener, LinkListener {
     private fun nowUs(): Long = nanosToUs(SystemClock.elapsedRealtimeNanos())
 
     override fun onConnectionChanged(connected: Boolean) {
-        val handler = handler
-        if (handler == null || handler.looper.isCurrentThread) {
-            applyConnection(connected)
-        } else {
-            handler.post { applyConnection(connected) }
-        }
+        onSessionHandler { applyConnection(connected) }
     }
 
     private fun applyConnection(connected: Boolean) {
@@ -633,11 +661,14 @@ object PointerRuntime : SensorEventListener, LinkListener {
 
     override fun onLinkFailed(reason: String) {
         Log.w(TAG, reason)
-        val update = {
+        onSessionHandler {
             _state.update { it.copy(connected = false, status = "Link dropped — $reason") }
         }
-        val handler = handler
-        if (handler == null || handler.looper.isCurrentThread) update() else handler.post(update)
+    }
+
+    private fun onSessionHandler(work: () -> Unit) {
+        val activeSession = session ?: return
+        if (handler?.looper?.isCurrentThread == true) activeSession.runIfCurrent(work) else activeSession.post(work)
     }
 
     override fun onStatus(text: String) {
@@ -656,7 +687,7 @@ object PointerRuntime : SensorEventListener, LinkListener {
     }
 
     override fun onStatsRequested() {
-        handler?.post { statsRequested = true }
+        session?.post { statsRequested = true }
     }
 
     @SuppressLint("WakelockTimeout")
@@ -684,7 +715,7 @@ object PointerRuntime : SensorEventListener, LinkListener {
             // Checked again on the handler: ensureStarted posts the first
             // openTransport, and a second GATT server would advertise the
             // service twice.
-            handler?.post { if (transport == null) openTransport(_state.value.role) }
+            session?.post { if (transport == null) openTransport(_state.value.role) }
         }
     }
 
@@ -728,7 +759,7 @@ object PointerRuntime : SensorEventListener, LinkListener {
         }
 
     fun onActivityResume() {
-        handler?.post {
+        session?.post {
             if (_state.value.role == Role.STANDARD_HID) transport?.requestReconnect()
         }
     }

@@ -1,7 +1,10 @@
 package dev.wearpointer.phone
 
+import dev.wearpointer.ble.HidMotionEngine
+import dev.wearpointer.phone.input.LeftButton
 import dev.wearpointer.phone.input.VolumeKeyClicker
 import dev.wearpointer.phone.input.VolumeKeyClicker.Key
+import dev.wearpointer.proto.Packets
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -38,6 +41,35 @@ class VolumeKeyClickerTest {
         assertTrue(keys.onKeyUp(Key.LEFT, 900_000_000))
         assertFalse(keys.isDragging)
         assertEquals(listOf("schedule(350)", "dragDown@1000", "cancel", "dragUp@900000000"), sink.events)
+    }
+
+    @Test
+    fun pauseDuringAVolumeHoldReleasesHidAndThePhysicalKeyUpDoesNotClick() {
+        val engine = HidMotionEngine()
+        val buttons = mutableListOf<Int>()
+        fun send(packet: ByteArray) { buttons += engine.process(packet).map { it.buttons } }
+        val button = LeftButton(object : LeftButton.Sink {
+            override fun press(downNs: Long) = send(Packets.drag(0, downNs / 1_000, true))
+            override fun release(upNs: Long) = send(Packets.drag(0, upNs / 1_000, false))
+            override fun click(downNs: Long) = send(Packets.leftClick(0, downNs / 1_000))
+        })
+        val keys = VolumeKeyClicker(object : VolumeKeyClicker.Sink by sink {
+            override fun dragDown(downNs: Long) { button.press(LeftButton.Source.VOLUME_KEY, downNs) }
+            override fun dragUp(upNs: Long) { button.release(LeftButton.Source.VOLUME_KEY, upNs) }
+            override fun leftClick(downNs: Long) { button.click(downNs) }
+        }, holdToDragMs = 350)
+
+        assertTrue(keys.onKeyDown(Key.LEFT, 0, 1_000, active = true))
+        keys.onHoldElapsed()
+        assertEquals(listOf(1), buttons)
+        send(Packets.pause(0, 400_000, true))
+        assertEquals(listOf(1, 0), buttons)
+        send(Packets.pause(0, 500_000, false))
+        assertTrue(keys.onKeyDown(Key.LEFT, 1, 600_000_000, active = true))
+        keys.onHoldElapsed()
+        assertTrue(keys.onKeyUp(Key.LEFT, 700_000_000))
+        assertEquals(listOf(1, 0), buttons)
+        assertFalse(keys.isDragging)
     }
 
     @Test

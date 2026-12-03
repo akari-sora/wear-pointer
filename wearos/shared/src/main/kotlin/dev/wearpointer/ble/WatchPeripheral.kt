@@ -48,7 +48,14 @@ class WatchPeripheral(
     private val listener: LinkListener,
 ) : PointerTransport {
     private val subscribed = ConcurrentHashMap.newKeySet<BluetoothDevice>()
+    /** Physical GATT links, including the interval before a central enables notifications. */
+    private val physicallyConnected = HashSet<BluetoothDevice>()
     private val queue = OutboundQueue()
+    private val advertisingRetries = AdvertisingRetryPolicy(
+        postDelayed = { task, delay -> handler.postDelayed(task, delay) },
+        remove = handler::removeCallbacks,
+        retry = ::startAdvertising,
+    )
 
     /** Devices that accepted the packet in flight and owe a callback. */
     private val awaiting = HashSet<BluetoothDevice>()
@@ -59,9 +66,11 @@ class WatchPeripheral(
     private val notifyTimeout = Runnable { onNotifyTimeout() }
     private val retryRunnable = Runnable { retryNow() }
     private var server: BluetoothGattServer? = null
+    private var gattCallback: BluetoothGattServerCallback? = null
     private var advertiser: BluetoothLeAdvertiser? = null
+    private var advertiseCallback: AdvertiseCallback? = null
     private var pointerChar: BluetoothGattCharacteristic? = null
-    private var running = false
+    @Volatile private var running = false
     private var radioOn = false
     private var receiverRegistered = false
 
@@ -73,6 +82,7 @@ class WatchPeripheral(
             if (intent.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
             val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
             onHandler {
+                if (!running) return@onHandler
                 when (state) {
                     BluetoothAdapter.STATE_OFF, BluetoothAdapter.STATE_TURNING_OFF -> {
                         radioOn = false
@@ -89,38 +99,30 @@ class WatchPeripheral(
         }
     }
 
-    private val advertiseCallback = object : AdvertiseCallback() {
-        override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
-            Log.i(TAG, "advertising started")
-            listener.onStatus("Advertising")
+    private fun newGattCallback(): BluetoothGattServerCallback = object : BluetoothGattServerCallback() {
+        private fun onCurrentServer(block: () -> Unit) = onHandler {
+            if (gattCallback === this && running && radioOn) block()
         }
 
-        override fun onStartFailure(errorCode: Int) {
-            val reason = "advertise failed ($errorCode)"
-            Log.w(TAG, reason)
-            if (errorCode == ADVERTISE_FAILED_ALREADY_STARTED) return
-            if (errorCode == ADVERTISE_FAILED_FEATURE_UNSUPPORTED) {
-                listener.onPeripheralUnsupported(reason)
-            } else {
-                listener.onStatus(reason)
-            }
-        }
-    }
-
-    private val gattCallback = object : BluetoothGattServerCallback() {
         override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
             Log.i(TAG, "connection ${device.address} state=$newState status=$status")
-            if (newState != BluetoothProfile.STATE_DISCONNECTED) return
-            onHandler {
-                subscribed.remove(device)
-                forgetDevice(device)
-                listener.onConnectionChanged(ready)
-                if (running && radioOn && subscribed.isEmpty()) restartAdvertising()
+            when (newState) {
+                BluetoothProfile.STATE_CONNECTED -> onCurrentServer {
+                    physicallyConnected.add(device)
+                    advertisingRetries.reset()
+                }
+                BluetoothProfile.STATE_DISCONNECTED -> onCurrentServer {
+                    physicallyConnected.remove(device)
+                    subscribed.remove(device)
+                    forgetDevice(device)
+                    listener.onConnectionChanged(ready)
+                    if (physicallyConnected.isEmpty()) restartAdvertising()
+                }
             }
         }
 
         override fun onServiceAdded(status: Int, service: BluetoothGattService) {
-            onHandler {
+            onCurrentServer {
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     listener.onStatus("GATT service failed ($status)")
                 } else {
@@ -130,7 +132,7 @@ class WatchPeripheral(
         }
 
         override fun onNotificationSent(device: BluetoothDevice, status: Int) {
-            onHandler { onSent(device, status) }
+            onCurrentServer { onSent(device, status) }
         }
 
         override fun onCharacteristicReadRequest(
@@ -177,9 +179,11 @@ class WatchPeripheral(
             // Bit 0 is notifications. Bit 1 would be indications, which this
             // characteristic does not send.
             val enable = value != null && value.isNotEmpty() && (value[0].toInt() and 0x01) != 0
-            onHandler {
+            onCurrentServer {
                 val wasReady = ready
                 if (enable) {
+                    physicallyConnected.add(device)
+                    advertisingRetries.reset()
                     subscribed.add(device)
                     requestLowLatencyInterval(device)
                 } else {
@@ -240,6 +244,9 @@ class WatchPeripheral(
             listener.onPeripheralUnsupported("this radio has no BLE advertiser")
             return
         }
+        advertisingRetries.reset()
+        physicallyConnected.clear()
+        stopAdvertising()
         this.advertiser = advertiser
         tearDownServerOnly()
 
@@ -264,8 +271,11 @@ class WatchPeripheral(
         service.addCharacteristic(control)
         pointerChar = pointer
 
-        val server = manager.openGattServer(context, gattCallback)
+        val callback = newGattCallback()
+        gattCallback = callback
+        val server = manager.openGattServer(context, callback)
         if (server == null) {
+            gattCallback = null
             listener.onPeripheralUnsupported("openGattServer returned null")
             return
         }
@@ -273,14 +283,16 @@ class WatchPeripheral(
         server.addService(service)
     }
 
-    @SuppressLint("MissingPermission")
     private fun restartAdvertising() {
+        advertisingRetries.reset()
+        startAdvertising()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startAdvertising() {
         val advertiser = advertiser ?: return
-        try {
-            advertiser.stopAdvertising(advertiseCallback)
-        } catch (err: Exception) {
-            Log.w(TAG, "stopAdvertising before restart", err)
-        }
+        if (!canAdvertise()) return
+        stopAdvertising()
         val settings = AdvertiseSettings.Builder()
             .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
             .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
@@ -293,7 +305,58 @@ class WatchPeripheral(
         val scanResponse = AdvertiseData.Builder()
             .setIncludeDeviceName(true)
             .build()
-        advertiser.startAdvertising(settings, data, scanResponse, advertiseCallback)
+        val callback = newAdvertiseCallback()
+        advertiseCallback = callback
+        try {
+            advertiser.startAdvertising(settings, data, scanResponse, callback)
+        } catch (err: RuntimeException) {
+            // Permission or adapter state can change just before a retry reaches the stack.
+            advertiseCallback = null
+            advertisingRetries.reset()
+            Log.w(TAG, "startAdvertising", err)
+            listener.onStatus("advertise failed (${err.message})")
+        }
+    }
+
+    private fun canAdvertise() = running && radioOn && server != null && physicallyConnected.isEmpty()
+
+    private fun newAdvertiseCallback(): AdvertiseCallback = object : AdvertiseCallback() {
+        private var awaitingResult = true
+
+        private fun onResult(block: () -> Unit) = onHandler {
+            if (advertiseCallback === this && awaitingResult && canAdvertise()) {
+                awaitingResult = false
+                block()
+            }
+        }
+
+        override fun onStartSuccess(settingsInEffect: AdvertiseSettings) = onResult {
+            advertisingRetries.reset()
+            Log.i(TAG, "advertising started")
+            listener.onStatus("Advertising")
+        }
+
+        override fun onStartFailure(errorCode: Int) = onResult {
+            val reason = "advertise failed ($errorCode)"
+            Log.w(TAG, reason)
+            advertisingRetries.onFailure(errorCode)
+            when (errorCode) {
+                ADVERTISE_FAILED_ALREADY_STARTED -> Unit
+                ADVERTISE_FAILED_FEATURE_UNSUPPORTED -> listener.onPeripheralUnsupported(reason)
+                else -> listener.onStatus(reason)
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun stopAdvertising() {
+        val callback = advertiseCallback ?: return
+        advertiseCallback = null
+        try {
+            advertiser?.stopAdvertising(callback)
+        } catch (err: Exception) {
+            Log.w(TAG, "stopAdvertising", err)
+        }
     }
 
     /** Called on [handler] by the runtime. */
@@ -468,6 +531,8 @@ class WatchPeripheral(
         Log.w(TAG, "dropping link: $reason")
         val devices = subscribed.toList()
         subscribed.clear()
+        physicallyConnected.clear()
+        advertisingRetries.reset()
         closePriorityClients()
         resetFlight()
         for (device in devices) {
@@ -494,8 +559,8 @@ class WatchPeripheral(
 
     @SuppressLint("MissingPermission")
     override fun stop() {
+        running = false
         onHandler {
-            running = false
             radioOn = false
             unregisterRadioReceiver()
             tearDownRadio()
@@ -504,14 +569,12 @@ class WatchPeripheral(
 
     @SuppressLint("MissingPermission")
     private fun tearDownRadio() {
+        advertisingRetries.reset()
         closePriorityClients()
         resetFlight()
         subscribed.clear()
-        try {
-            advertiser?.stopAdvertising(advertiseCallback)
-        } catch (err: Exception) {
-            Log.w(TAG, "stopAdvertising", err)
-        }
+        physicallyConnected.clear()
+        stopAdvertising()
         advertiser = null
         tearDownServerOnly()
     }
@@ -531,6 +594,7 @@ class WatchPeripheral(
 
     @SuppressLint("MissingPermission")
     private fun tearDownServerOnly() {
+        gattCallback = null
         try {
             server?.close()
         } catch (err: SecurityException) {

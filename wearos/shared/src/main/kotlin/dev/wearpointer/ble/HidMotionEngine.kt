@@ -193,7 +193,7 @@ class HidMotionEngine(
             Packets.KIND_RIGHT_CLICK -> handleRightClick(tsUs)
             Packets.KIND_DRAG -> {
                 if (packet.size < 9) emptyList()
-                else handleDrag(packet[8].toInt() != 0)
+                else handleDrag(packet[8].toInt() != 0, tsUs)
             }
             Packets.KIND_SCROLL -> {
                 if (packet.size < 10) emptyList()
@@ -245,7 +245,7 @@ class HidMotionEngine(
     private fun handlePause(nextPaused: Boolean): List<HidReport> {
         paused = nextPaused
         resetMotionAnchors()
-        return emptyList()
+        return if (paused) setHeldButtons(0) else emptyList()
     }
 
     private fun handleCenter(): List<HidReport> {
@@ -278,12 +278,16 @@ class HidMotionEngine(
         )
     }
 
-    private fun handleDrag(down: Boolean): List<HidReport> {
-        heldButtons = if (down) {
-            heldButtons or BUTTON_LEFT
-        } else {
-            heldButtons and BUTTON_LEFT.inv()
-        }
+    private fun handleDrag(down: Boolean, tsUs: Long): List<HidReport> {
+        // Like the BLE receiver, a hold begun while paused presses and immediately releases.
+        if (down && paused) return handleLeftClick(tsUs)
+        return setHeldButtons(if (down) heldButtons or BUTTON_LEFT else heldButtons and BUTTON_LEFT.inv())
+    }
+
+    private fun setHeldButtons(buttons: Int): List<HidReport> {
+        // A finger or volume key can come up after Pause already released the drag.
+        if (heldButtons == buttons) return emptyList()
+        heldButtons = buttons
         return listOf(HidReport(buttons = heldButtons, dx = 0, dy = 0, wheel = 0, buttonEvent = true))
     }
 

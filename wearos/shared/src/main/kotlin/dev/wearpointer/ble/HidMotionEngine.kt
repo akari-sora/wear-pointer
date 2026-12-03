@@ -653,6 +653,7 @@ class HidReportScheduler(
 ) {
     private val criticalQueue = ArrayDeque<HidReport>()
     private var criticalAttempts = 0
+    private var criticalRetryAtMs = 0L
 
     private var hasPendingMotion = false
     private var pendingButtons = 0
@@ -708,6 +709,7 @@ class HidReportScheduler(
     fun clear() {
         criticalQueue.clear()
         criticalAttempts = 0
+        criticalRetryAtMs = 0L
         clearPendingMotion()
         lastMotionSentMs = UNSET_TIME
         currentWireButtons = 0
@@ -731,11 +733,13 @@ class HidReportScheduler(
         nowMs: Long,
         sender: (HidReport) -> Boolean,
     ): Long? {
+        if (nowMs < criticalRetryAtMs) return criticalRetryAtMs - nowMs
         while (criticalQueue.isNotEmpty()) {
             val head = criticalQueue.peekFirst() ?: break
             if (sender(head)) {
                 criticalQueue.removeFirst()
                 criticalAttempts = 0
+                criticalRetryAtMs = 0L
                 accepted++
                 completed++
                 if (!head.buttonEvent) {
@@ -743,7 +747,9 @@ class HidReportScheduler(
                 }
             } else {
                 criticalAttempts++
-                return criticalRetryDelay()
+                val delay = criticalRetryDelay()
+                criticalRetryAtMs = nowMs + delay
+                return delay
             }
         }
 
@@ -812,7 +818,7 @@ class HidReportScheduler(
         if (criticalAttempts < MAX_CRITICAL_ATTEMPTS) BUSY_RETRY_MS else CRITICAL_BACKOFF_MS
 
     private fun scheduleDelay(nowMs: Long): Long? {
-        if (criticalQueue.isNotEmpty()) return criticalRetryDelay()
+        if (criticalQueue.isNotEmpty()) return (criticalRetryAtMs - nowMs).coerceAtLeast(0L)
         if (!hasPendingMotion) return null
         val elapsed = if (lastMotionSentMs == UNSET_TIME) 0L else nowMs - lastMotionSentMs
         return (minMotionIntervalMs - elapsed).coerceAtLeast(1L)

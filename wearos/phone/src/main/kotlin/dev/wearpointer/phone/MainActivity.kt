@@ -159,7 +159,7 @@ class MainActivity : ComponentActivity() {
             permissionsBlocked = false
             startPointer()
         }
-        // BT HID: coming back to the app pages the remembered host once.
+        // BT HID: coming back to the app runs the reconnect walk (remembered host first).
         if (hasBlePermissions()) PointerRuntime.onActivityResume()
     }
 

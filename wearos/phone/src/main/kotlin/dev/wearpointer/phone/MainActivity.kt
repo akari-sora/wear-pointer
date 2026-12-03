@@ -147,6 +147,8 @@ class MainActivity : ComponentActivity() {
             permissionsBlocked = false
             startPointer()
         }
+        // BT HID: coming back to the app pages the remembered host once.
+        if (hasBlePermissions()) PointerRuntime.onActivityResume()
     }
 
     override fun onPause() {

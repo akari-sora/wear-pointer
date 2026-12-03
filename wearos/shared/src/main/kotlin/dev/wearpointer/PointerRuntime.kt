@@ -22,6 +22,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import dev.wearpointer.ble.HidHostFallback
 import dev.wearpointer.ble.HidMouseTransport
 import dev.wearpointer.ble.LinkListener
 import dev.wearpointer.ble.PointerTransport
@@ -443,6 +444,7 @@ object PointerRuntime : SensorEventListener, LinkListener {
                 listener = this,
                 initialMode = cur.mode.wire,
                 initialDpi = cur.dpi,
+                fallback = hidHostFallback(context),
             )
             Role.DESKTOP_ADVERTISES -> WatchCentral(context, handler ?: return, this)
         }
@@ -697,6 +699,18 @@ object PointerRuntime : SensorEventListener, LinkListener {
         val name = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_MODE, null)
         return runCatching { Mode.valueOf(name ?: "") }.getOrDefault(Mode.ABSOLUTE)
     }
+
+    /**
+     * Which bonded devices BT HID may page besides the remembered host. A watch keeps its
+     * original rule. A phone or tablet pages computers only: its bonds are keyboards, cars,
+     * headsets and watches, and paging those as a mouse host would be wrong.
+     */
+    private fun hidHostFallback(context: Context): HidHostFallback =
+        if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH)) {
+            HidHostFallback.WATCH
+        } else {
+            HidHostFallback.COMPUTERS_ONLY
+        }
 
     fun onActivityResume() {
         handler?.post {

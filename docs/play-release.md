@@ -61,7 +61,7 @@ Nothing has been uploaded for it yet.
 
 | | |
 | --- | --- |
-| Play package | Set in `wearos/phone/build.gradle.kts`: `dev.wearpointer`, release `dev.wearpointer.app`, which puts it in the watch app's listing (the owner has not decided this yet; a separate listing needs another `applicationId`). |
+| Play package | Set in `wearos/phone/build.gradle.kts`: `dev.wearpointer`, release `dev.wearpointer.app`, which puts it in the watch app's listing (the owner decided on 2026-12-03 to keep one listing for the watch and the phone; a separate listing would need another `applicationId`). |
 | Track | `production`: in a listing that already has a watch app, the phone build goes on the plain track, the watch build on `wear:production`. |
 | Version | Version codes must be unique across the form factors of one listing. Phone builds use 1001 and up; watch builds stay below 1000. |
 | Target API | 36. Google Play has required it for phone apps and their updates since 31 August 2026; watch apps need 35. AGP 8.7.3 predates API 36, hence `android.suppressUnsupportedCompileSdk=36` in `wearos/gradle.properties`. |

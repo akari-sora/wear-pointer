@@ -5,10 +5,12 @@
 //! free to host the native Menu Bar / System Tray event loop when enabled.
 
 pub mod autostart;
+pub mod inject;
 pub mod scan_hint;
 pub mod tray;
 
 use anyhow::{Context, Result};
+use inject::{Health, InjectGuard, Recovery};
 use scan_hint::{scan_hint_log_line, ScanHint};
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, BufWriter, Write};
@@ -258,7 +260,15 @@ fn run_engine(
         })
         .context("spawn bluetooth thread")?;
 
-    let mut backend = open_backend(args.backend, args.config.screen, args.screen_explicit)?;
+    let backend_kind = args.backend;
+    let backend_screen = args.config.screen;
+    let screen_explicit = args.screen_explicit;
+    let mut backend = open_backend(backend_kind, backend_screen, screen_explicit)?;
+    // A failed injection is logged and dropped instead of ending the engine
+    // (and with it the tray app); see inject.rs.
+    let mut guard = InjectGuard::new(recovery_for(backend_kind));
+    let mut fatal: Option<anyhow::Error> = None;
+    let mut log_line = |line: String| logger.line(line);
     let mut session = PointerSession::new(args.config);
     session.set_layout(backend.layout());
     if let Some(pos) = backend.cursor_position() {
@@ -312,7 +322,7 @@ fn run_engine(
                             if let Some(trace) = trace.as_mut() {
                                 trace.action(now, &action);
                             }
-                            apply(&mut *backend, action)?;
+                            guard.apply(&mut *backend, action, now, &mut log_line);
                         }
                         logger.line(format!(
                             "wear-pointer: pointer {}",
@@ -358,7 +368,7 @@ fn run_engine(
                             if let Some(trace) = trace.as_mut() {
                                 trace.action(now, &action);
                             }
-                            apply(&mut *backend, action)?;
+                            guard.apply(&mut *backend, action, now, &mut log_line);
                         }
                         logger.line(format!(
                             "wear-pointer: target display -> {label} (desktop tray)"
@@ -370,7 +380,7 @@ fn run_engine(
                             if let Some(trace) = trace.as_mut() {
                                 trace.action(now, &action);
                             }
-                            apply(&mut *backend, action)?;
+                            guard.apply(&mut *backend, action, now, &mut log_line);
                         }
                         logger.line("wear-pointer: laser re-centered from desktop tray");
                     }
@@ -446,10 +456,11 @@ fn run_engine(
                 }
             };
             for action in actions {
+                let t = start.elapsed().as_secs_f64();
                 if let Some(trace) = trace.as_mut() {
-                    trace.action(start.elapsed().as_secs_f64(), &action);
+                    trace.action(t, &action);
                 }
-                apply(&mut *backend, action)?;
+                guard.apply(&mut *backend, action, t, &mut log_line);
             }
             let cur_dpi = session.effective_dpi();
             if cur_dpi != last_logged_dpi {
@@ -496,9 +507,10 @@ fn run_engine(
                     if let Some(trace) = trace.as_mut() {
                         trace.action(now, &action);
                     }
-                    apply(&mut *backend, action)?;
+                    guard.apply(&mut *backend, action, now, &mut log_line);
                 }
             }
+            guard.release_pending_now(&mut *backend, start.elapsed().as_secs_f64(), &mut log_line);
             if let Some(trace) = trace.as_mut() {
                 trace.flush_now();
             }
@@ -521,7 +533,32 @@ fn run_engine(
             if let Some(trace) = trace.as_mut() {
                 trace.action(now, &action);
             }
-            apply(&mut *backend, action)?;
+            guard.apply(&mut *backend, action, now, &mut log_line);
+        }
+        match guard.poll(&mut *backend, now, &mut log_line) {
+            Health::Fine => {}
+            Health::ReopenDue => {
+                match open_backend(backend_kind, backend_screen, screen_explicit) {
+                    Ok(fresh) => {
+                        backend = fresh;
+                        session.set_layout(backend.layout());
+                        if let Some(pos) = backend.cursor_position() {
+                            session.sync_external_cursor(pos, now);
+                        }
+                        guard.reopened(now, &mut log_line);
+                        last_tray_push_s = f64::NEG_INFINITY;
+                    }
+                    Err(err) => guard.reopen_failed(&err, &mut log_line),
+                }
+            }
+            Health::GiveUp => {
+                if fatal.is_none() {
+                    let msg = guard.give_up_message();
+                    logger.line(format!("wear-pointer: {msg}; exiting"));
+                    fatal = Some(anyhow::anyhow!(msg));
+                    cursor_stop.store(true, Ordering::Release);
+                }
+            }
         }
         if let Some(trace) = trace.as_mut() {
             trace.flush_if_due(now);
@@ -603,11 +640,14 @@ fn run_engine(
             next = now_instant;
         }
     }
-    match bt_thread.join() {
-        Ok(res) => res?,
-        Err(_) => anyhow::bail!("bluetooth worker thread panicked"),
+    let bt_res = match bt_thread.join() {
+        Ok(res) => res,
+        Err(_) => Err(anyhow::anyhow!("bluetooth worker thread panicked")),
+    };
+    if let Some(err) = fatal {
+        return Err(err);
     }
-    Ok(())
+    bt_res
 }
 
 async fn wait_for_termination_signal() {
@@ -725,11 +765,14 @@ fn mode_blurb(mode: ControlMode) -> &'static str {
     }
 }
 
-fn apply(backend: &mut dyn PointerBackend, action: CursorAction) -> Result<()> {
-    match action {
-        CursorAction::Move { x, y } => backend.motion_absolute(x, y),
-        CursorAction::Button { button, down } => backend.button(button, down),
-        CursorAction::Scroll { delta_px } => backend.scroll(delta_px),
+/// How the engine treats a backend that keeps failing (see inject.rs).
+/// Hyprland and uinput own a Wayland connection or a device that can be gone
+/// for good, so they are reopened. On macOS and Windows the cause lives in the
+/// OS (lock screen, UAC, permissions) and a new backend would change nothing.
+fn recovery_for(kind: BackendKind) -> Recovery {
+    match kind {
+        BackendKind::Hyprland | BackendKind::Uinput => Recovery::Reopen,
+        BackendKind::Macos | BackendKind::Windows | BackendKind::Log => Recovery::Wait,
     }
 }
 
@@ -1176,6 +1219,15 @@ Developer / Terminal CLI mode:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_connection_backends_are_reopened() {
+        assert_eq!(recovery_for(BackendKind::Hyprland), Recovery::Reopen);
+        assert_eq!(recovery_for(BackendKind::Uinput), Recovery::Reopen);
+        assert_eq!(recovery_for(BackendKind::Windows), Recovery::Wait);
+        assert_eq!(recovery_for(BackendKind::Macos), Recovery::Wait);
+        assert_eq!(recovery_for(BackendKind::Log), Recovery::Wait);
+    }
 
     #[test]
     fn parses_trace_connected_rx_and_ignores_actions() {

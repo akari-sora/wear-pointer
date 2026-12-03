@@ -19,9 +19,10 @@ macOS, from the repository root:
 (cd receiver && cargo build --release -p wear-pointer)
 tools/package-macos-app.sh receiver/target/release/wear-pointer out X.Y.Z
 tools/package-macos-dmg.sh out/WearPointer.app out/WearPointer-vX.Y.Z-aarch64-macos.dmg
-cp tools/release/macos-cli-wrapper.sh out/wear-pointer
 tar -C out -czf out/wear-pointer-vX.Y.Z-aarch64-macos.tar.gz WearPointer.app wear-pointer
 ```
+
+`package-macos-app.sh` also puts the terminal wrapper `out/wear-pointer` (from `tools/release/macos-cli-wrapper.sh`) beside the app, and sets `CFBundleVersion` from the version (0.4.1 gives 401) so each release has a higher build number.
 
 Linux, on any x86_64 machine with Docker (the CI runner image):
 
@@ -31,6 +32,8 @@ docker run --rm -v "$PWD:/src" -w /src/receiver rust:1-bookworm sh -c \
 ```
 
 Then pack `receiver/target/release/wear-pointer`, `receiver/target/release/wear-pointer-app`, `tools/install-linux.sh` and `receiver/crates/wear-pointer/assets/icon-64.png` flat into the `.tar.gz`.
+
+The Linux archive is built without the `uinput` feature, as every release so far: it drives Hyprland (Omarchy), and `--backend uinput` says the backend is not in that build. Other desktops build from source with `--features uinput` (see the README).
 
 Windows, in PowerShell with the MSVC build tools and a Rust toolchain on `PATH` (if rustup's home is not the default, set `RUSTUP_HOME` and `CARGO_HOME` and put the toolchain's `bin` folder on `PATH`):
 

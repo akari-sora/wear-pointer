@@ -237,11 +237,12 @@ impl PointerBackend for WindowsBackend {
     }
 
     fn scroll(&mut self, delta_px: i32) -> Result<()> {
-        let data = crate::wheel::windows_wheel_data(delta_px);
-        if data == 0 {
-            return Ok(());
+        // WM_MOUSEWHEEL carries a signed 16-bit delta, so a large scroll goes out
+        // as several events (the cast keeps the sign bits).
+        for data in crate::wheel::windows_wheel_events(delta_px) {
+            self.send(MOUSEEVENTF_WHEEL, 0, 0, data as u32)?;
         }
-        self.send(MOUSEEVENTF_WHEEL, 0, 0, data as u32)
+        Ok(())
     }
 
     fn cursor_position(&self) -> Option<(f64, f64)> {

@@ -94,6 +94,16 @@ object PointerRuntime : SensorEventListener, LinkListener {
      * [stop] stops that class.
      */
     @Volatile private var hostService: Class<out Service>? = null
+
+    /**
+     * True once the session was stopped (the Stop button, the notification's
+     * Stop) until the service starts it again. In memory only, on purpose: a
+     * configuration change after Stop recreates the activity in the same
+     * process and must not start the pointer again, while a process the system
+     * killed comes back with this false, so a restored activity does start it.
+     */
+    @Volatile var userStopped = false
+        private set
     private var sensorManager: SensorManager? = null
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
@@ -129,6 +139,7 @@ object PointerRuntime : SensorEventListener, LinkListener {
     @Synchronized
     fun ensureStarted(context: Context) {
         if (context is Service) hostService = context.javaClass
+        userStopped = false
         if (started) {
             refreshPermissionFlag(context)
             return
@@ -343,6 +354,9 @@ object PointerRuntime : SensorEventListener, LinkListener {
 
     @Synchronized
     fun teardown() {
+        // Every stop path runs through here: the app's Stop (stop()) and both
+        // apps' notification Stop, which call teardown() from their service.
+        userStopped = true
         if (!started && transport == null && wakeLock == null && thread == null) {
             _state.update { it.copy(status = "Stopped", connected = false, paused = false) }
             return

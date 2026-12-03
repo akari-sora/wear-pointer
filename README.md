@@ -30,8 +30,10 @@ Physical hardware measurements across all three desktop OSes (`100.4–102.6 pkt
 
 1. Install **Wear Pointer** on your Wear OS watch via [Google Play (optional paid support)](https://play.google.com/store/apps/details?id=dev.wearpointer.app) if available, or download the [free signed Wear OS APK](https://gitlab.com/aa22396584/wear-pointer/-/releases/v0.3.0) (`wear-pointer-v0.3.0-wearos.apk`).
 2. Open the app on your watch, tap the top status pill (`100HZ · 1600 DPI`) to open Settings, scroll to **Link**, choose **`BT HID`**, then tap **`Pair PC`**.
-3. Open **Bluetooth Settings** on your Mac, Windows PC, Linux desktop, iPad, or TV and pair with your watch.
+3. Open **Bluetooth Settings** on your Mac, Windows PC, Linux desktop, iPad, Android phone or tablet, or TV and pair with your watch. Android needs no app: it shows the watch's pointer like any Bluetooth mouse.
 4. Move your wrist or slide on the pad — `LASER`, `AIR`, `TOUCH`, left/right click, hold-to-drag, rotary bezel scroll, and live DPI (`400–3200 DPI`) all work immediately.
+
+The watch remembers the last host that connected, whatever kind of device it is, and connects to it again by itself: when the app starts, when you open it again, and after the link drops (it retries after 2, 5, 10, 30 and 60 s, then stops until you open the app). To move to another computer, tap **`Pair PC`**: the watch becomes discoverable for two minutes and stops calling the old host in that time. A host that connects by itself is always accepted.
 
 ### Path B — 240 Hz Desktop Menu Bar / System Tray App (`BLE APP`)
 
@@ -47,6 +49,8 @@ Download the installer for your OS from [GitLab Releases](https://gitlab.com/aa2
 - **Linux / Omarchy (`wear-pointer-v0.3.1-x86_64-linux.tar.gz`)**:
   1. Extract and run `./install-linux.sh` (no `sudo` required): installs `~/.local/bin/wear-pointer-app`, `~/.local/bin/wear-pointer`, desktop launcher entry, and enables the `systemd --user` service (`wear-pointer.service`) with `StatusNotifierItem` system tray support for Waybar / KDE / AppIndicator.
   2. To remove later: `./install-linux.sh --uninstall`.
+
+If the tray says **Not found: set the watch/phone link to BLE APP**, the watch or phone is in `BT HID` mode or the app is closed. The tray app only connects in `BLE APP` mode. In `BT HID` mode nothing needs to be installed: pair the watch or phone in the computer's Bluetooth settings like a mouse.
 
 ### Multi-monitor desks
 
@@ -116,6 +120,7 @@ wear-pointer [--tray | --no-tray] [--version] [--debug] [--role central|peripher
 | Physical Watch7 (`SM-L310`) BLE peripheral, 100 Hz sensor rate, live DPI sync (`400–3200 DPI`), mid-drag drop & reconnect | yes: `~102 pkt/s`, `0.0%` loss across Omarchy BlueZ, Windows 11 WinRT, and macOS CoreBluetooth ([metrics](docs/acceptance-metrics.md), [evidence](docs/evidence/README.md)) | 10-minute stationary yaw drift characterization optional |
 | Hyprland cursor movement | yes, physical `SM-L310` → Omarchy Hyprland 0.56.2 (`zwlr_virtual_pointer_v1`, `hyprctl monitors` / `cursorpos`, multi-monitor + HiDPI + rotation) + QEMU harness | — |
 | macOS `CGEventPost`, Windows `SendInput` | yes, live physical `SM-L310` verified end-to-end on macOS (`WearPointer.app` CoreBluetooth + `CGEventPost`) and Windows 11 (`WinRT` + `SendInput`) ([evidence](docs/evidence/README.md)) | macOS prompts once for Bluetooth & Accessibility on `WearPointer.app` |
+| `BT HID` with Android hosts, and reconnect to the last host | emulators only: Wear OS round emulator → Android 16 emulator over the emulator's virtual Bluetooth (both report class `PHONE`), pairing, motion, and reconnect after the watch app restarts and after the host's Bluetooth goes off and on ([harness](docs/emulator-harness.md#bt-hid-to-an-android-host)) | not yet on a physical watch with an Android phone, tablet or TV, or across a real computer sleep |
 | Desktop-as-peripheral fallback | watch side (`ALT`) is written; desktop `--role peripheral` exits with an error | `BT HID` provides built-in OS-native fallback without needing `ALT` |
 
 `--debug` latency is relative to the fastest packet, stamped when the notification is read. It is not a pure radio delay. `aim_hz` uses the watch stats window; `rx` counts every packet kind. Numbers in [docs/acceptance-metrics.md](docs/acceptance-metrics.md) are targets, not measurements.

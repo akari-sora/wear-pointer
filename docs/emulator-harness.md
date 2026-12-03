@@ -69,3 +69,17 @@ yaw is driven with gyro Y (`0:0.5:0`). Gyro Z barely turns the heading.
 The host was heavily loaded during these runs (load average 16-19), which
 starved the Wear emulator for seconds at a time. One notify callback timeout
 in an earlier run came from that, not from the app.
+
+## BT HID to an Android host
+
+The same netsim controller carries Classic Bluetooth, so the watch app's `BT HID` mode can be checked end to end with an Android emulator as the host. Both emulators report Bluetooth class `0x5A020C` (PHONE), like a real Android phone and most tablets, which is the case the watch's original auto-connect rule skipped.
+
+```sh
+cd wearos && ./gradlew :app:assembleDebug && cd ..
+tools/harness/hid-emulator-test.sh wearos/app/build/outputs/apk/debug/app-debug.apk
+```
+
+The script starts `wearpointer_wear35` (5560) and `wearpointer_probe36` (5562) unless they are running (`WATCH_AVD`, `HOST_AVD`, `WATCH_PORT`, `HOST_PORT` override them), sets the watch to `BT HID` and `AIR` through its preferences, pairs from the host's Bluetooth settings or reuses the bond, checks that gyro motion on the watch arrives on the host as `REL_X` events (`getevent`), then force-stops and restarts the watch app, and turns the host's Bluetooth off for 4 s. It prints one `RESULT` line.
+
+What runs showed (2026-12-03, Pro-5): before the reconnect change (main 2ee1cf8) `link=PASS motion=PASS reconnect_app_restart=FAIL reconnect_host_bt_cycle=FAIL`; neither side reconnected within 150 s, and only tapping the watch in the host's Bluetooth settings brought the link back. After it, `link=PASS motion=PASS(214 REL_X) reconnect_app_restart=PASS(3s) reconnect_host_bt_cycle=PASS(1s after BT on)`. Netsim is simulated: radio timing, real sleep and wake, and phone makers' Bluetooth stacks are not covered.
+

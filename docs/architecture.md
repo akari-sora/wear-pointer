@@ -55,6 +55,12 @@ The queue, the in-flight bookkeeping, retries, and the callback timeout all run 
 
 Pause means the watch tracks while awake: the wake lock is released, the sensor listener stays, and no aim is sent. `SensorGapMonitor` looks at gyro event timestamps. A hole over 500 ms while paused is remembered and causes Resume then Center on resume; a hole while active sends Center at once. A FIFO delivered late but complete is not a hole. Holes between 50 ms (the integrator's step clamp) and 500 ms lose a little heading without a recenter; logcat counts them as `gyroGapsOver50ms`.
 
+### BT HID host selection and reconnect
+
+`HidReconnectPolicy` (pure Kotlin, JVM-tested) decides which host `HidMouseTransport` pages; the transport only runs Android Bluetooth calls on the runtime handler. A link that actually connects saves the host's address (`wear-pointer` prefs, key `lastHidHost`). On start the watch pages that host first whatever its Bluetooth class, then the stack's plugged-host hint, then computers, then other eligible bonds in their original order. On the watch "eligible" keeps the original rule (not PHONE, AUDIO_VIDEO, WEARABLE or HEALTH); the phone app pages computers only (`HidHostFallback.COMPUTERS_ONLY`, chosen from `FEATURE_WATCH`), because its bonds are keyboards, cars and headsets.
+
+An unexpected loss of the live host starts retries to that host alone after 2, 5, 10, 30 and 60 s. A failed page reports DISCONNECTED too, but only the loss of a live link starts the sequence, so retries cannot restart themselves. A connection, Stop, a role change, Bluetooth off or a virtual cable unplug cancels it; unplug and unbond forget the saved host. Opening the app again pages the remembered host once. Pair PC stops the watch from paging the saved host for the 120 s discoverable window so a new host can take the single HID link; a host that connects by itself is always accepted and becomes the saved host again. A refused button transition is retried (3 ms, then 20 ms) until the stack takes it or the link resets; it is never dropped.
+
 ## What is unit-tested
 
 The Rust crate `wear-pointer-core` tests the integrator, the 1€ filter, projection, packet codec (including the vector in `protocol/SPEC.md`), sequence loss, relative latency, dead zone, click rewind, and the 240 Hz follower.

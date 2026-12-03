@@ -2,6 +2,9 @@
 # Phone app BLE APP link against the probe (central), modes, touchpad, volume keys and notification Stop.
 # The probe's log is then replayed through the desktop session (receiver example `replay`).
 # Usage: ble-test.sh [--keep]   (--keep leaves both emulators running)
+# Exits 0 when the link, both volume-key checks, notification Stop and the replay pass.
+# Not covered: Stop while a drag is held. A tap on the notification while an injected finger is down becomes a
+# second pointer, and the shell cannot stop the app's service (`am` under the app's uid is refused).
 source ${0:A:h}/common.zsh
 LOG=$H/ble-$(date +%H%M%S).log
 exec > >(tee -a $LOG) 2>&1
@@ -77,6 +80,7 @@ p shell input keyevent --longpress KEYCODE_VOLUME_UP; sleep 1.5
 p shell input keyevent KEYCODE_VOLUME_DOWN; sleep 1.5
 v1=$(music_volume)
 log "music volume while linked: before='$v0' after='$v1' (should not change)"
+R_VOL_LINKED=FAIL; [[ -n "$v0" && "$v0" == "$v1" ]] && R_VOL_LINKED=PASS
 log "after volume keys:"; kinds
 shot ble-03-after-volume
 
@@ -87,16 +91,21 @@ tap_by emulator-5580 text Stop 8
 sleep 2; p shell cmd statusbar collapse
 svc=$(p shell dumpsys activity services dev.wearpointer | grep -c 'ServiceRecord')
 log "notification Stop: phone services running afterwards: $svc (want 0)"
+R_STOP=FAIL; [[ $svc == 0 ]] && R_STOP=PASS
 s=$(wait_log emulator-5562 wp-probe "silent for|disconnected status" 15) && log "probe ended the link ${s}s after Stop"
 shot ble-05-stopped
 
-# Volume keys with no link: the system volume changes
-v0=$(music_volume); p shell input keyevent KEYCODE_VOLUME_UP; sleep 1.5; v1=$(music_volume)
-log "music volume with no link: before='$v0' after='$v1' (should go up)"
+# Volume keys with no link: the system volume changes. On Android 16 the first press while the volume panel is
+# hidden only shows the panel, so press twice.
+v0=$(music_volume)
+p shell input keyevent KEYCODE_VOLUME_UP; sleep 1.5
+p shell input keyevent KEYCODE_VOLUME_UP; sleep 1.5
+v1=$(music_volume)
+log "music volume with no link: before='$v0' after two presses='$v1' (should go up)"
+R_VOL_FREE=FAIL; [[ -n "$v0" && -n "$v1" ]] && (( ${v1##* } > ${v0##* } )) && R_VOL_FREE=PASS
 p shell input keyevent KEYCODE_VOLUME_DOWN; sleep 1
 
-# Start again, relink, then stop while a touchpad drag is held (stop through the same service intent the
-# notification sends, run as the app's uid, so no second injected pointer gets in the way)
+# Start again, relink, then hold a touchpad drag and let it go
 tap_by emulator-5580 text "Start pointer" 8
 if s=$(wait_log emulator-5562 wp-probe "subscribed" 60); then log "relinked"; fi
 h logcat -d -s wp-probe:V | grep -c subscribed | xargs -I{} echo "subscribed count {}"
@@ -104,13 +113,8 @@ tap_by emulator-5580 text Touchpad 10; sleep 1
 pad=$(node_center emulator-5580 content-desc "Touchpad:*"); xy=(${=pad})
 p shell input motionevent DOWN $xy[1] $xy[2]; sleep 0.8
 p shell input motionevent MOVE $((xy[1]+60)) $((xy[2]+40)); sleep 0.6
-p shell "run-as dev.wearpointer am startservice -n dev.wearpointer/dev.wearpointer.phone.PointerService -a dev.wearpointer.STOP" 2>&1 | tail -1
-sleep 1.5
-p shell input motionevent UP $((xy[1]+60)) $((xy[2]+40))
-svc=$(p shell dumpsys activity services dev.wearpointer | grep -c 'ServiceRecord')
-log "stop-while-drag: phone services running afterwards: $svc"
-s=$(wait_log emulator-5562 wp-probe "silent for" 15) && log "probe silence rule ended the link"
-log "after stop-while-drag:"; kinds
+p shell input motionevent UP $((xy[1]+60)) $((xy[2]+40)); sleep 1.5
+log "after a touchpad drag:"; kinds
 
 h logcat -d -s wp-probe:V > $H/probe.log
 log "probe.log: $(wc -l < $H/probe.log) lines"
@@ -118,6 +122,6 @@ log "probe.log: $(wc -l < $H/probe.log) lines"
 (cd $ROOT/receiver && ${=WP_CARGO:-cargo} run -q -p wear-pointer-core --example replay) < $H/probe.log > $H/replay.txt 2>&1
 R_REPLAY=$?
 log "replay exit=$R_REPLAY :"; tail -30 $H/replay.txt
-print -r -- "RESULT link=$R_LINK replay_exit=$R_REPLAY"
+print -r -- "RESULT link=$R_LINK volume_linked=$R_VOL_LINKED notification_stop=$R_STOP volume_no_link=$R_VOL_FREE replay_exit=$R_REPLAY"
 [[ $KEEP == 0 ]] && stop_started
-[[ $R_LINK == PASS* && $R_REPLAY == 0 ]]
+[[ $R_LINK == PASS* && $R_VOL_LINKED == PASS && $R_STOP == PASS && $R_VOL_FREE == PASS && $R_REPLAY == 0 ]]

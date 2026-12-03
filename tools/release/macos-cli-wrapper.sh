@@ -52,44 +52,53 @@ LOG_FILE="${WEAR_POINTER_LOG:-$(mktemp -t wear-pointer-macos)}"
 echo "wear-pointer: launching WearPointer.app (logs -> $LOG_FILE; Ctrl-C to stop)" >&2
 : > "$LOG_FILE"
 
-# PIDs running this bundle's executable, compared as whole paths (a folder
-# name such as "wear-pointer (1)" is not a pattern).
-app_pids() {
-    ps -axo pid=,comm= | awk -v bin="$APP_BIN" '{ pid = $1; sub(/^ *[0-9]+ /, ""); if ($0 == bin) print pid }'
-}
-BEFORE=" $(app_pids | tr '\n' ' ') "
-
 OPEN_PID=""
 TAIL_PID=""
-APP_PID=""
 
-# Stop only the instance this run started: another terminal may run its own.
-started_app_pid() {
-    local pid
-    for pid in $(app_pids); do
-        case "$BEFORE" in
-            *" $pid "*) ;;
-            *) echo "$pid"; return 0 ;;
-        esac
+# The app this run started is the process writing to this run's log (its
+# stdout), apart from the tail below and `open` itself. Each run has its own
+# log, so a second terminal's app, or a path ps would escape, does not matter.
+launched_app_pids() {
+    { lsof -t -- "$LOG_FILE" 2>/dev/null || true; } | while read -r pid; do
+        if [[ "$pid" != "$TAIL_PID" && "$pid" != "$OPEN_PID" && "$pid" != "$$" ]]; then
+            echo "$pid"
+        fi
     done
-}
-# A PID can be reused once the app has quit, so check it before signalling.
-runs_app() {
-    ps -p "$1" -o comm= 2>/dev/null | awk -v bin="$APP_BIN" '{ sub(/^ +/, ""); sub(/ +$/, ""); if ($0 == bin) found = 1 } END { exit !found }'
 }
 cleanup() {
     if [[ -n "$TAIL_PID" ]]; then
         kill "$TAIL_PID" 2>/dev/null || true
     fi
-    if [[ -z "$APP_PID" ]]; then
-        APP_PID="$(started_app_pid)"
+    if [[ -z "$OPEN_PID" ]]; then
+        return 0
     fi
-    if [[ -n "$APP_PID" ]] && runs_app "$APP_PID"; then
-        kill -TERM "$APP_PID" 2>/dev/null || true
-    fi
-    if [[ -n "$OPEN_PID" ]]; then
+    # Stopped while the app was still starting: give it 30 s to appear.
+    local pids="" i
+    for i in $(seq 1 300); do
+        pids="$(launched_app_pids)"
+        if [[ -n "$pids" ]] || ! kill -0 "$OPEN_PID" 2>/dev/null; then
+            break
+        fi
+        sleep 0.1
+    done
+    if [[ -z "$pids" ]]; then
+        if kill -0 "$OPEN_PID" 2>/dev/null; then
+            echo "wear-pointer: WearPointer.app did not start; if it appears later, quit it from the menu bar" >&2
+            kill "$OPEN_PID" 2>/dev/null || true
+        fi
         wait "$OPEN_PID" 2>/dev/null || true
+        return 0
     fi
+    kill -TERM $pids 2>/dev/null || true
+    # `open -W` returns once the app has quit; force it after 10 s.
+    for i in $(seq 1 100); do
+        kill -0 "$OPEN_PID" 2>/dev/null || break
+        sleep 0.1
+    done
+    if kill -0 "$OPEN_PID" 2>/dev/null; then
+        kill -KILL $pids 2>/dev/null || true
+    fi
+    wait "$OPEN_PID" 2>/dev/null || true
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -100,15 +109,8 @@ OPEN_PID=$!
 tail -n +1 -f "$LOG_FILE" >&2 &
 TAIL_PID=$!
 
-for _ in $(seq 1 100); do
-    APP_PID="$(started_app_pid)"
-    if [[ -n "$APP_PID" ]] || ! kill -0 "$OPEN_PID" 2>/dev/null; then
-        break
-    fi
-    sleep 0.1
-done
-
 # `open -W` returns when the app quits; a launch failure is its non-zero status.
 status=0
 wait "$OPEN_PID" || status=$?
+OPEN_PID=""
 exit "$status"

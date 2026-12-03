@@ -27,6 +27,7 @@ import dev.wearpointer.ble.PointerTransport
 import dev.wearpointer.ble.SendCounters
 import dev.wearpointer.ble.WatchCentral
 import dev.wearpointer.ble.WatchPeripheral
+import dev.wearpointer.ble.hidReconnectPolicy
 import dev.wearpointer.motion.AimTracker
 import dev.wearpointer.motion.SensorGapMonitor
 import dev.wearpointer.proto.Packets
@@ -35,6 +36,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+
+internal const val PREFS = "wear-pointer"
 
 /**
  * Sensors, aim integration, and the active Bluetooth role.
@@ -169,15 +172,20 @@ object PointerRuntime : SensorEventListener, LinkListener {
         }
     }
 
-    /**
-     * Makes the watch Bluetooth-discoverable for 120s and nudges [HidMouseTransport]
-     * to reconnect to any already-bonded desktop host.
-     */
+    /** Release the previous HID host and ask Android for a two-minute discoverability window. */
     @SuppressLint("MissingPermission")
     fun requestPairable(context: Context) {
-        handler?.post {
-            transport?.requestReconnect()
+        val runtimeHandler = handler
+        val release = Runnable {
+            val durationMs = DISCOVERABLE_DURATION_SEC * 1_000L
+            val hid = transport as? HidMouseTransport
+            if (hid != null) {
+                hid.releaseForPairing(durationMs)
+            } else {
+                hidReconnectPolicy(context).releaseForPairing(SystemClock.elapsedRealtime(), durationMs)
+            }
         }
+        if (runtimeHandler == null) release.run() else runtimeHandler.post(release)
         val discoverable = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).apply {
             putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, DISCOVERABLE_DURATION_SEC)
             if (context !is Activity) {
@@ -186,7 +194,7 @@ object PointerRuntime : SensorEventListener, LinkListener {
         }
         try {
             context.startActivity(discoverable)
-            onStatus("Discoverable for 2 min")
+            if (runtimeHandler != null) onStatus("Discoverable for 2 min")
         } catch (err: Exception) {
             Log.w(TAG, "ACTION_REQUEST_DISCOVERABLE unavailable; opening BT settings", err)
             runCatching {
@@ -197,7 +205,7 @@ object PointerRuntime : SensorEventListener, LinkListener {
                 }
                 context.startActivity(btSettings)
             }.onFailure {
-                onStatus("Pair watch in PC Bluetooth")
+                if (runtimeHandler != null) onStatus("Pair watch in PC Bluetooth")
             }
         }
     }
@@ -675,9 +683,14 @@ object PointerRuntime : SensorEventListener, LinkListener {
         return runCatching { Mode.valueOf(name ?: "") }.getOrDefault(Mode.ABSOLUTE)
     }
 
+    fun onActivityResume() {
+        handler?.post {
+            if (_state.value.role == Role.STANDARD_HID) transport?.requestReconnect()
+        }
+    }
+
     private const val ACTION_DEBUG_DROP_LINK = "dev.wearpointer.DEBUG_DROP_LINK"
     private const val DISCOVERABLE_DURATION_SEC = 120
-    private const val PREFS = "wear-pointer"
     private const val KEY_ROLE = "role"
     private const val KEY_DPI = "dpi"
     private const val KEY_MODE = "mode"

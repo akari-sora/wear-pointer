@@ -24,6 +24,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.wearpointer.AutoStart
 import dev.wearpointer.PointerRuntime
 import dev.wearpointer.phone.input.LeftButton
 import dev.wearpointer.phone.input.VolumeKeyClicker
@@ -134,10 +135,11 @@ class MainActivity : ComponentActivity() {
                 onClose = { finish() },
             )
         }
-        // Start on a fresh launch, and when the system restores the activity in a
-        // new process. Rotation, a font or window size change recreates it in the
-        // same process: then a user Stop stays (PointerRuntime.userStopped).
-        if ((savedInstanceState == null || !PointerRuntime.userStopped) && hasBlePermissions()) {
+        // Start on a fresh launch. A recreation (rotation, a font, locale or display
+        // size change) or a restore after the system killed the process starts it
+        // only if the user had not stopped it, in this process or before it died.
+        val restored = savedInstanceState != null
+        if (AutoStart.shouldStart(restored, PointerRuntime.stoppedByUser(this)) && hasBlePermissions()) {
             startPointer()
             // Bluetooth was granted earlier, so the combined request never ran.
             // Without notifications the session's notification is hidden; ask once.

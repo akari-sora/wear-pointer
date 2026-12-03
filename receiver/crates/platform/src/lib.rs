@@ -31,6 +31,9 @@ pub use windows::WindowsBackend;
 use anyhow::Result;
 use wear_pointer_core::{Button, DesktopLayout, Screen};
 
+/// A call that returns `Ok` must have reached the OS or device, even when it
+/// changes nothing (a move to where the cursor already is): the engine's
+/// `InjectGuard` takes a successful call as proof that the backend still works.
 pub trait PointerBackend {
     fn motion_absolute(&mut self, x: f64, y: f64) -> Result<()>;
     fn button(&mut self, button: Button, down: bool) -> Result<()>;

@@ -8,6 +8,7 @@
 mod log_backend;
 #[cfg(any(test, feature = "uinput"))]
 mod residual;
+mod wheel;
 
 #[cfg(target_os = "linux")]
 mod hyprland;
@@ -37,6 +38,7 @@ use wear_pointer_core::{Button, DesktopLayout, Screen};
 pub trait PointerBackend {
     fn motion_absolute(&mut self, x: f64, y: f64) -> Result<()>;
     fn button(&mut self, button: Button, down: bool) -> Result<()>;
+    /// `delta_px` > 0 is a clockwise bezel turn and scrolls down (see `wheel`).
     fn scroll(&mut self, delta_px: i32) -> Result<()>;
     fn screen(&self) -> Screen;
     /// Full multi-monitor desktop layout in global coordinates. Backends that

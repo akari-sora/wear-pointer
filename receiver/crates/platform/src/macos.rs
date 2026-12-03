@@ -263,7 +263,8 @@ impl PointerBackend for MacosBackend {
 
     fn scroll(&mut self, delta_px: i32) -> Result<()> {
         let source = Self::source()?;
-        let event = CGEvent::new_scroll_event(source, ScrollEventUnit::PIXEL, 1, delta_px, 0, 0)
+        let wheel1 = crate::wheel::macos_wheel1(delta_px);
+        let event = CGEvent::new_scroll_event(source, ScrollEventUnit::PIXEL, 1, wheel1, 0, 0)
             .map_err(|_| anyhow!("CGEvent scroll failed"))?;
         event.post(CGEventTapLocation::HID);
         Ok(())

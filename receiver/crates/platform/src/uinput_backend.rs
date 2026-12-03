@@ -116,8 +116,10 @@ impl PointerBackend for UinputBackend {
     fn scroll(&mut self, delta_px: i32) -> Result<()> {
         // REL_WHEEL is in detent steps. About 30 px is one step; the remainder
         // stays so a stream of smaller deltas still scrolls.
-        let steps =
-            crate::residual::take_steps(&mut self.pending_scroll, f64::from(delta_px) / 30.0);
+        let steps = crate::residual::take_steps(
+            &mut self.pending_scroll,
+            crate::wheel::uinput_wheel_detents(delta_px),
+        );
         if steps == 0 {
             return Ok(());
         }

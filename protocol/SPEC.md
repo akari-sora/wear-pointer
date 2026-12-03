@@ -82,7 +82,7 @@ Same as left click, right button.
 
 | Offset | Type | Field |
 | --- | --- | --- |
-| 8 | i16 | `delta_px`. Positive scrolls up (away from the user). Fractional rotary steps accumulate on the watch until they reach a whole pixel. |
+| 8 | i16 | `delta_px`. Positive is a clockwise bezel turn and scrolls down (toward the end of the content), as in the watch's own lists and over `BT HID`. Fractional rotary steps accumulate on the watch until they reach a whole pixel. |
 
 ### 4 Center (8 bytes)
 

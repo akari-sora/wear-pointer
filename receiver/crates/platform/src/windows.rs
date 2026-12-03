@@ -237,8 +237,7 @@ impl PointerBackend for WindowsBackend {
     }
 
     fn scroll(&mut self, delta_px: i32) -> Result<()> {
-        // WHEEL_DELTA is 120 per notch (~30 px). Preserve smooth sub-notch rotary deltas.
-        let data = delta_px.saturating_mul(4);
+        let data = crate::wheel::windows_wheel_data(delta_px);
         if data == 0 {
             return Ok(());
         }

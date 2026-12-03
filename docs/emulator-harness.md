@@ -81,4 +81,26 @@ tools/harness/hid-emulator-test.sh wearos/app/build/outputs/apk/debug/app-debug.
 
 The script starts `wearpointer_wear35` (5560) and `wearpointer_probe36` (5562) unless they are running (`WATCH_AVD`, `HOST_AVD`, `WATCH_PORT`, `HOST_PORT` override them), sets the watch to `BT HID` and `AIR` through its preferences, pairs from the host's Bluetooth settings or reuses the bond, checks that gyro motion on the watch arrives on the host as `REL_X` events (`getevent`), then force-stops and restarts the watch app, and turns the host's Bluetooth off for 4 s. It prints one `RESULT` line.
 
-What runs showed (2026-12-03, Pro-5): before the reconnect change (main 2ee1cf8) `link=PASS motion=PASS reconnect_app_restart=FAIL reconnect_host_bt_cycle=FAIL`; neither side reconnected within 150 s, and only tapping the watch in the host's Bluetooth settings brought the link back. After it, `link=PASS motion=PASS(214 REL_X) reconnect_app_restart=PASS(3s) reconnect_host_bt_cycle=PASS(1s after BT on)`. Netsim is simulated: radio timing, real sleep and wake, and phone makers' Bluetooth stacks are not covered.
+What runs showed (2026-12-03, Pro-5): before the reconnect change (main 2ee1cf8) `link=PASS motion=PASS reconnect_app_restart=FAIL reconnect_host_bt_cycle=FAIL`; neither side reconnected within 150 s, and only tapping the watch in the host's Bluetooth settings brought the link back. After it, `link=PASS motion=PASS(214 REL_X) reconnect_app_restart=PASS(3s) reconnect_host_bt_cycle=PASS(1s after BT on)`. A later run showed why a page needs a time limit: the watch paged the host while the host's radio was still off, the page sat in CONNECTING for about two minutes, every retry found it still pending, and the link never came back. With the page watchdog (a page still pending at the next retry is cancelled and sent again), the run at b5dd136 gave `link=PASS motion=PASS(245 REL_X) reconnect_app_restart=PASS(4s) reconnect_host_bt_cycle=PASS(15s after BT on)`: the page sent 2 s after the link dropped hung, the 5 s retry cancelled it, and the next page, 10 s later, connected. Netsim is simulated: radio timing, real sleep and wake, and phone makers' Bluetooth stacks are not covered.
+
+## Phone app links
+
+The phone app (`wearos/phone`) is checked the same way: it runs on one emulator, and a second one acts as the desktop or the Bluetooth host, over the same netsim controller. The scripts are in `tools/harness/phone/` (zsh, macOS paths by default).
+
+| Script | What it checks |
+| --- | --- |
+| `ble-test.sh` | `BLE APP` with the probe as the desktop: link, aim from the gyro, the three modes, a touchpad stroke and tap, right click, volume keys while linked (the system volume must not change) and with no link (it must; on Android 16 the first press only shows the volume panel, so it presses twice), notification Stop, then a held touchpad drag after starting again. The probe log is then replayed through the desktop session (`replay` example). |
+| `phone-hid-test.sh` | `BT HID` with an Android 16 emulator as the host: registration, pairing (or reuse of the bond), gyro motion arriving on the host as `REL_X` events, and reconnect after the app restarts and after the host's Bluetooth is off for 4 s. |
+
+```sh
+SDK=$HOME/Library/Android/sdk
+$SDK/cmdline-tools/latest/bin/avdmanager create avd -n wp_phone36 \
+  -k "system-images;android-36;google_apis;arm64-v8a" -d pixel_8
+cd wearos && ./gradlew :phone:assembleDebug :probe:assembleDebug && cd ..
+tools/harness/phone/ble-test.sh
+tools/harness/phone/phone-hid-test.sh
+```
+
+The phone app runs on `PHONE_AVD` (default `wp_phone36`) as `emulator-5580`, the probe or host on `HOST_AVD` (default `wearpointer_probe36`) as `emulator-5562`. Each script starts the emulators that are not running, stops the ones it started (`--keep` leaves them), sets the app's link and mode through its preferences, prints one `RESULT` line, and exits 0 when its checks pass. Logs and screenshots go to `WP_PHONE_DIR` (default `$TMPDIR/wp-phone-links`). `WP_CARGO` is the cargo command for the replay, for a machine whose default toolchain is older than the receiver's `rust-version`, for example `WP_CARGO="cargo +1.96.1"`. Stop while a drag is held is not covered on either link. `phone-hid-test.sh` tries it with volume up held through the emulator console and prints `stop_while_drag`, but does not count it: the held key never started a drag on the host (no `BTN_LEFT` down). In `ble-test.sh`, a tap on the notification while an injected finger is down becomes a second pointer, and the shell cannot stop the app's service (`am` under the app's uid is refused).
+
+What runs showed (2026-12-03, Pro-5, Android 16 emulators): `ble-test.sh` at 02b904f gave `link=PASS(3s) volume_linked=PASS notification_stop=PASS volume_no_link=PASS replay_exit=0`; the replay found both links (before Stop and after starting again) with no sequence gaps, and no button held at the end. `phone-hid-test.sh` at b9d9565 gave `register=PASS(5s) link=PASS motion=PASS(219 REL_X) reconnect_app_restart=PASS(3s) reconnect_host_bt_cycle=PASS(1s after BT on)`. As with the watch, this is netsim: no phone has been tested on hardware.

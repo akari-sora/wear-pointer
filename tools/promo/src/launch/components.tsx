@@ -107,11 +107,12 @@ const glow = (x: number, y: number, s: number, color: string): React.CSSProperti
 
 // --------------------------------------------------------------------------- watch
 
-export type ScreenLayer = { media: Media; opacity?: number };
+/** `trimBefore` (frames) and `rate` let a recording play in step with another device's recording. */
+export type ScreenLayer = { media: Media; opacity?: number; trimBefore?: number; rate?: number };
 
-export const ScreenMedia: React.FC<{ media: Media; opacity?: number }> = ({ media, opacity = 1 }) =>
+export const ScreenMedia: React.FC<{ media: Media; opacity?: number; trimBefore?: number; rate?: number }> = ({ media, opacity = 1, trimBefore, rate }) =>
   media.kind === "video" ? (
-    <OffthreadVideo className="layer" src={media.src} muted style={{ opacity }} />
+    <OffthreadVideo className="layer" src={media.src} muted trimBefore={trimBefore} playbackRate={rate} style={{ opacity }} />
   ) : (
     <Img className="layer" src={media.src} style={{ opacity }} />
   );
@@ -160,7 +161,7 @@ export const Watch: React.FC<{
       <div className="bezel" />
       <div className="screen">
         {layers.map((l, i) => (
-          <ScreenMedia key={`${l.media.file}-${i}`} media={l.media} opacity={l.opacity ?? 1} />
+          <ScreenMedia key={`${l.media.file}-${i}`} media={l.media} opacity={l.opacity ?? 1} trimBefore={l.trimBefore} rate={l.rate} />
         ))}
         {overlay ? (
           <svg viewBox="0 0 480 480" style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}>

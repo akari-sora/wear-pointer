@@ -33,7 +33,7 @@ Physical hardware measurements across all three desktop OSes (`100.4–102.6 pkt
 3. Open **Bluetooth Settings** on your Mac, Windows PC, Linux desktop, iPad, Android phone or tablet, or TV and pair with your watch. Android needs no app: it shows the watch's pointer like any Bluetooth mouse.
 4. Move your wrist or slide on the pad — `LASER`, `AIR`, `TOUCH`, left/right click, hold-to-drag, rotary bezel scroll, and live DPI (`400–3200 DPI`) all work immediately.
 
-The watch remembers the last host that connected, whatever kind of device it is, and connects to it again by itself: when the app starts, when you open it again, and after the link drops (it retries after 2, 5, 10, 30 and 60 s, then stops until you open the app). To move to another computer, tap **`Pair PC`**: the watch becomes discoverable for two minutes and stops calling the old host in that time. A host that connects by itself is always accepted.
+From the next release (not in the v0.3.0 APK above or the 0.3.1 Play build), the watch remembers the last host that connected, whatever kind of device it is, and connects to it again by itself: when the app starts, when you open it again, and after the link drops (it retries after 2, 5, 10, 30 and 60 s, then stops until you open the app). To move to another computer, disconnect the watch on the current one (or tap Stop), then tap **`Pair PC`**: the watch becomes discoverable for two minutes and stops calling the old host in that time. A host that connects by itself is always accepted. The phone app's **Make discoverable** also works while connected and lets the current host go.
 
 ### Path B — 240 Hz Desktop Menu Bar / System Tray App (`BLE APP`)
 

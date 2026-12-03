@@ -14,7 +14,8 @@
 # Checks: link (pair or reuse the bond), AIR motion reaches the host as REL_X, then two reconnect cases:
 #   A. watch app force-stopped and started again
 #   B. host Bluetooth off for 4 s, then on, wait up to 150 s
-# Prints one "RESULT ..." line. Rates and timing on emulators mean nothing; this checks behaviour only.
+# Prints one "RESULT ..." line and exits 0 only when every check passed. Rates and timing on emulators mean
+# nothing; this checks behaviour only.
 setopt no_nomatch pipefail
 H=${WP_HID_DIR:-${TMPDIR:-/tmp}/wear-pointer-hid}
 WATCH_AVD=${WATCH_AVD:-wearpointer_wear35}; WATCH_PORT=${WATCH_PORT:-5560}
@@ -34,10 +35,24 @@ w() { $A -s emulator-$WATCH_PORT "$@"; }
 h() { $A -s emulator-$HOST_PORT "$@"; }
 log() { print -r -- "[$(date +%T)] $*"; }
 STARTED=()
+cleanup() {
+  [[ $KEEP == 1 ]] && return
+  local p
+  for p in $STARTED; do kill "$(cat $H/emu$p.pid)" 2>/dev/null && log "stopped emulator-$p"; done
+}
+trap cleanup EXIT
 
-start_emu() {  # avd port
-  local avd=$1 port=$2
-  if $A devices | grep -q "^emulator-${port}[[:space:]]"; then log "emulator-$port already running"; return; fi
+start_emu() {  # avd port; returns 1 if another AVD already holds the port
+  local avd=$1 port=$2 running
+  if $A devices | grep -q "^emulator-${port}[[:space:]]"; then
+    running=$($A -s emulator-$port emu avd name 2>/dev/null | head -1 | tr -d '\r')
+    if [[ "$running" != "$avd" ]]; then
+      log "emulator-$port runs AVD '$running', not '$avd': refusing to use it"
+      return 1
+    fi
+    log "emulator-$port already running $avd"
+    return 0
+  fi
   nohup $E -avd $avd -port $port -no-snapshot -no-audio -no-boot-anim > $H/emu$port.log 2>&1 < /dev/null &
   print -r -- $! > $H/emu$port.pid
   STARTED+=($port)
@@ -110,12 +125,14 @@ pair() {
 
 R_LINK=FAIL; R_MOTION=FAIL; R_A=FAIL; R_B=FAIL
 
-start_emu $WATCH_AVD $WATCH_PORT
-start_emu $HOST_AVD $HOST_PORT
+start_emu $WATCH_AVD $WATCH_PORT || { print -r -- "RESULT emulator=FAIL (port $WATCH_PORT busy)"; exit 1; }
+start_emu $HOST_AVD $HOST_PORT || { print -r -- "RESULT emulator=FAIL (port $HOST_PORT busy)"; exit 1; }
 wait_boot $WATCH_PORT && wait_boot $HOST_PORT || { print -r -- "RESULT boot=FAIL"; exit 1; }
 
 log "install $APK"
-w install -r -g "$APK" | tail -1
+out=$(w install -r -g "$APK" 2>&1 | tr -d '\r' | tail -1)
+log "install: $out"
+if [[ "$out" != Success* ]]; then print -r -- "RESULT install=FAIL ($out)"; exit 1; fi
 w shell am force-stop dev.wearpointer
 # Set role and mode without dropping other keys (a remembered host, for example).
 cur=$(w shell "run-as dev.wearpointer cat shared_prefs/wear-pointer.xml" 2>/dev/null)
@@ -200,7 +217,4 @@ fi
 
 print -r -- "RESULT apk=$APK link=$R_LINK motion=$R_MOTION reconnect_app_restart=$R_A reconnect_host_bt_cycle=$R_B"
 print -r -- "log: $LOG"
-
-if [[ $KEEP == 0 ]]; then
-  for p in $STARTED; do kill "$(cat $H/emu$p.pid)" 2>/dev/null && log "stopped emulator-$p"; done
-fi
+[[ $R_LINK == PASS && $R_MOTION == PASS* && $R_A == PASS* && $R_B == PASS* ]]

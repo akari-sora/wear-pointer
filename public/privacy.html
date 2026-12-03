@@ -45,26 +45,27 @@
     <h1>Privacy Policy — Wear Pointer</h1>
     <p class="meta">
       <strong>Application:</strong> Wear Pointer (<code>dev.wearpointer.app</code> / <code>dev.wearpointer</code>)<br />
-      <strong>Effective Date:</strong> November 15, 2026<br />
+      <strong>Effective Date:</strong> December 3, 2026<br />
       <strong>Developer:</strong> Yushang Lung
     </p>
 
     <h2>1. Summary — Zero Data Collection</h2>
     <p>
       <strong>Wear Pointer does not collect, store, transmit, sell, or share any personal data, analytics, identifiers, or telemetry to external servers.</strong>
-      The Wear OS application does not request the Android <code>INTERNET</code> permission and contains zero third-party analytics, advertising, or tracking SDKs.
+      Neither the Wear OS app nor the Android phone and tablet app requests the Android <code>INTERNET</code> permission, and neither contains third-party analytics, advertising, or tracking SDKs.
     </p>
 
     <h2>2. Sensor &amp; Bluetooth Data Usage</h2>
     <ul>
-      <li><strong>Motion Sensors (Gyroscope &amp; Gravity):</strong> Inertial sensor readings (up to 100 Hz) are processed solely in volatile memory on your watch to compute relative wrist orientation angles for controlling your own computer's mouse pointer.</li>
-      <li><strong>Bluetooth Low Energy (<code>BLUETOOTH_ADVERTISE</code>, <code>BLUETOOTH_CONNECT</code>, <code>BLUETOOTH_SCAN</code>):</strong> Used exclusively to send short (&le; 20-byte) real-time pointer movement, click, and scroll notifications directly over a local Bluetooth Low Energy GATT link to your nearby desktop receiver. Bluetooth permissions are declared with <code>neverForLocation</code> and are never used to derive physical location.</li>
-      <li><strong>Notifications &amp; Foreground Service:</strong> Used solely to keep the active spatial pointer session alive while you control your computer and to provide an immediate <em>Stop</em> action on your wrist.</li>
+      <li><strong>Motion Sensors (Gyroscope &amp; Gravity):</strong> Inertial sensor readings (up to 100 Hz) are processed solely in volatile memory on your watch, phone or tablet to compute orientation angles for controlling the pointer of your own computer or device.</li>
+      <li><strong>Bluetooth Low Energy (<code>BLUETOOTH_ADVERTISE</code>, <code>BLUETOOTH_CONNECT</code>, <code>BLUETOOTH_SCAN</code>):</strong> Used exclusively to send short (&le; 20-byte) real-time pointer movement, click, and scroll notifications directly over a local Bluetooth Low Energy GATT link to your nearby desktop receiver (<strong>BLE APP</strong> link), or the same input as standard Bluetooth mouse reports to the computer, tablet or TV you paired with (<strong>BT HID</strong> link). Bluetooth permissions are declared with <code>neverForLocation</code> and are never used to derive physical location.</li>
+      <li><strong>Notifications &amp; Foreground Service:</strong> Used solely to keep the active spatial pointer session alive while you control your computer and to provide an immediate <em>Stop</em> action.</li>
     </ul>
 
     <h2>3. Local Storage</h2>
     <p>
-      Wear Pointer stores no personal accounts, credentials, or cloud backups (<code>android:allowBackup="false"</code>). Session state exists only in memory while the app is running and is discarded when you tap <strong>Stop</strong> or close the app.
+      Wear Pointer stores no personal accounts, credentials, or cloud backups (<code>android:allowBackup="false"</code>). Live session data (sensor readings, pointer state) exists only in memory while the app is running and is discarded when you tap <strong>Stop</strong> or close the app.
+      The app keeps a few settings in its private storage on the device: the link type, pointing mode and sensitivity, and, for the <strong>BT HID</strong> link, the Bluetooth address of the last host that connected, so the app can reconnect to it. These never leave the device and are deleted when you clear the app's data or uninstall it. Removing that pairing in the Bluetooth settings of the device running Wear Pointer also makes the app forget the host.
     </p>
 
     <h2>4. Children's Privacy</h2>

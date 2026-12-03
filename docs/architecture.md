@@ -89,3 +89,9 @@ Pass `--device <SUBSTRING>` to restrict connection to a peripheral whose ID, BD_
 | Cursor follow | 240 Hz | desktop |
 | Stats packet | about 1 Hz | watch → desktop |
 | Debug line | 1 Hz, only with `--debug` | desktop stderr |
+
+### Touchpad speed when the app drops frames
+
+In `TOUCH` mode the app sends finger travel at the sensor clock (100 Hz), but its touch input arrives at frame time. Both transfers, the desktop's `TouchPad` (`receiver/crates/core/src/relative.rs`) and `HidMotionEngine.handleTouch` for `BT HID`, estimate finger speed as travel per sample. When the app drops frames, the travel of several frames lands in one sample, the speed reads high, and the acceleration curve gives more pointer travel than the stroke deserves.
+
+A simulation of the `BT HID` transfer with the same constants (a 0.6 s stroke at a steady finger speed) stays within 6 % of the ideal travel with touch input at 60, 90 or 120 Hz. With a 50 ms stall every 100 ms it moves about 1.5 times as far, and with 100 ms stalls up to 2.5 times; fast flicks are not affected, because their gain is already at the top of the curve. The phone emulators showed it under load while the Android demo was recorded: one 0.6 s stroke moved the pointer 640 to 2560 px instead of about 450. Timing finger travel by the touch events would fix it, but it changes what the touch packet's timestamp means to the desktop, so it has not been done.

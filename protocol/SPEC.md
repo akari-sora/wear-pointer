@@ -188,6 +188,6 @@ Sequence 1, timestamp 1000 µs, left = 12.34°, up = −0.50°.
 
 The watch reads sensors at **100 Hz** (`samplingPeriodUs = 10_000`). The desktop cursor loop runs at **240 Hz** and eases toward the latest filtered target with a 5 ms time constant. Those rates match WatchPointer. Bluetooth will not deliver a perfect 100 Hz; sequence gaps and the stats packet are how Stage 0 measures the real rate and the loss.
 
-## Pairing whitelist
+## Pairing and device filter
 
-Not in v1. The desktop connects to the first peripheral that advertises the service. A whitelist is a TODO. Quit the receiver when you are not using it.
+v1 has no pairing and no authentication, and the characteristics do not require an encrypted link. By default the desktop connects to the first peripheral that advertises the service. `wear-pointer --device MATCH` (since v0.2.0) accepts only a peripheral whose ID, Bluetooth address or local name matches. That is a filter, not authentication: a name or an address can be copied. Quit the receiver when you are not using it.

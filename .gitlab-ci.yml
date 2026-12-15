@@ -41,6 +41,25 @@ rust:
     paths:
       - receiver/rust-test.log
 
+# Formatting and lints. The image tag floats (rust:1-bookworm), and a new
+# stable toolchain can bring new clippy lints, so this job may fail without
+# a change in the code: it warns instead of blocking the pipeline.
+rust-lint:
+  stage: test
+  tags:
+    - r9700x
+    - docker
+  image: rust:1-bookworm
+  allow_failure: true
+  before_script:
+    - apt-get update
+    - apt-get install -y --no-install-recommends pkg-config libdbus-1-dev
+    - rustup component add rustfmt clippy
+  script:
+    - cd receiver
+    - cargo fmt --all -- --check
+    - cargo clippy --workspace --all-targets -- -D warnings
+
 android:
   stage: test
   tags:

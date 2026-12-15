@@ -73,7 +73,7 @@ Physical validation was completed on a **Samsung Galaxy Watch7 (`SM-L310`, Wear 
 
 - **Omarchy / Linux (`x86_64`):** BlueZ 5.87 + Hyprland 0.56.2 (`zwlr_virtual_pointer_v1`), sustaining `100.44 pkt/s` (`0.0%` sequence loss across 58 s, `13.19 ms` mean relative latency) and real Wayland cursor centering (`hyprctl cursorpos`).
 - **Windows 11 (`x86_64`):** WinRT BLE central sustaining `98.6–101.0 pkt/s` (`0.0%` sequence loss, `8.9–11.9 ms` mean relative latency, `< 30 ms` max).
-- **macOS (`aarch64`):** Built and unit-tested natively with `CGEventPost` and embedded `NSBluetoothAlwaysUsageDescription` `Info.plist`.
+- **macOS (`aarch64`, `M4 Max`, `macOS 27.0.1`):** `WearPointer.app` over CoreBluetooth central + `CGEventPost`, `0.0%` sequence loss and `7.1–12.9 ms` mean relative latency in [evidence/macos/](evidence/macos/) (`v0.2.4`).
 
 The phone app's `BT HID` link ran on hardware on 2026-12-03: a Galaxy Tab S9 (`SM-X716B`, Android 16) as the mouse and a Galaxy Note9 (`SM-N960F`, Android 10) as the host, over real Bluetooth. Pairing from the host's settings, 221 `REL_X` events on the host from touchpad drags, reconnect 5 s after the app was force-stopped and started, and 12 s after the host's Bluetooth went off and on.
 

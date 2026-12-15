@@ -14,7 +14,7 @@ Do the log backend before the Hyprland backend. A bad packet stream should not b
 ## Watch
 
 1. Install Android Studio (or use the SDK) and open the `wearos/` directory.
-2. On the Watch7: Settings → About → tap the software version until developer options turn on. Enable ADB debugging and wireless debugging. Confirm the watch is on Wear OS 5 (or note the actual build).
+2. On the Watch7: Settings → About → tap the software version until developer options turn on. Enable ADB debugging and wireless debugging. Note the Wear OS version and build (the app needs Wear OS 4 or newer; the validation above ran on Wear OS 6).
 3. Pair `adb` (the phone is not required; the app is standalone):
 
    ```bash
@@ -104,7 +104,7 @@ cargo run -p wear-pointer --release -- --debug
 
 This uses `zwlr_virtual_pointer_v1`. Hyprland advertises that global by default. If the process says the compositor is missing it, stay on `--backend log` and record the error.
 
-Point the 12 o'clock edge at the screen, tap **Center**, and see whether the cursor sits near the middle. This is the first moment the pointer should actually move. It has not been done in this environment.
+Point the 12 o'clock edge at the screen, tap **Center**, and see whether the cursor sits near the middle. This is the first moment the pointer should actually move. On 2026-11-15 this step put `hyprctl cursorpos` at `638, 399` on a `1280x800` logical layout (see the summary at the top).
 
 Optional, if the virtual pointer global is missing and `/dev/uinput` is writable:
 
@@ -127,11 +127,11 @@ If Stop did not run, from a host that already has the watch on adb:
 adb shell am force-stop dev.wearpointer
 ```
 
-With more than one device, `adb -s <watch-serial> shell am force-stop dev.wearpointer`.
+With more than one device, `adb -s <watch-serial> shell am force-stop dev.wearpointer`. `dev.wearpointer` is the debug build that the steps above install; the release build (Google Play and the signed APK) is `dev.wearpointer.app`.
 
 ## Quit the receiver
 
-There is no pairing whitelist (TODO). The desktop connects only when the advertisement contains the service UUID. That is not authentication. Quit the receiver when you are not using it.
+There is no pairing. The desktop connects only when the advertisement contains the service UUID, and `--device MATCH` narrows that to one watch by ID, address or name. Neither is authentication. Quit the receiver when you are not using it.
 
 `--debug` latency is the excess over the fastest packet, stamped when the notification is read. It includes host scheduling after BlueZ and is not a synchronized end-to-end delay. `aim_hz` is the watch gyroscope count divided by the stats window. `rx` counts every packet kind per second.
 
